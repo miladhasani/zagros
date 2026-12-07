@@ -6,9 +6,11 @@ import {
   createUtilityBillAction,
 } from "@/actions/landing";
 import { uploadDocumentAction } from "@/actions/documents";
-import { Button, Card, DatePicker, Input, MoneyInput, Textarea } from "@/components/atoms";
+import { Button, DatePicker, IconAction, Input, MoneyInput, Textarea } from "@/components/atoms";
 import { FormField } from "@/components/molecules";
-import { useActionState } from "react";
+import { useDialogDone } from "@/components/molecules/Modal";
+import { useActionState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 
 function FormAlert({ state }: { state: { error?: string; ok?: boolean } | null }) {
   if (!state) return null;
@@ -16,99 +18,134 @@ function FormAlert({ state }: { state: { error?: string; ok?: boolean } | null }
   return null;
 }
 
-export function AnnouncementForm() {
+function useCloseOnSuccess(state: { ok?: boolean } | null, onDone?: () => void) {
+  const done = useDialogDone(onDone);
+  const router = useRouter();
+  const finished = useRef<unknown>(null);
+
+  useEffect(() => {
+    if (!state || !("ok" in state) || !state.ok || finished.current === state) return;
+    finished.current = state;
+    router.refresh();
+    done?.();
+  }, [state, router, done]);
+
+  return done;
+}
+
+export function AnnouncementForm({ onDone }: { onDone?: () => void }) {
   const [state, action, pending] = useActionState(createAnnouncementAction, null);
+  const done = useCloseOnSuccess(state, onDone);
   return (
-    <Card>
-      <h3 className="mb-3 font-semibold">خبر جدید</h3>
-      <form action={action} className="grid gap-3">
-        <FormField label="عنوان">
-          <Input name="title" required />
-        </FormField>
-        <FormField label="متن">
-          <Textarea name="body" required />
-        </FormField>
-        <FormAlert state={state} />
+    <form action={action} className="grid gap-3">
+      <FormField label="عنوان">
+        <Input name="title" required />
+      </FormField>
+      <FormField label="متن">
+        <Textarea name="body" required />
+      </FormField>
+      <FormAlert state={state} />
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={pending}>
-          انتشار خبر
+          {pending ? "در حال انتشار..." : "انتشار خبر"}
         </Button>
-      </form>
-    </Card>
+        {done ? (
+          <Button type="button" variant="outline" onClick={done}>
+            انصراف
+          </Button>
+        ) : null}
+      </div>
+    </form>
   );
 }
 
-export function UtilityBillForm() {
+export function UtilityBillForm({ onDone }: { onDone?: () => void }) {
   const [state, action, pending] = useActionState(createUtilityBillAction, null);
+  const done = useCloseOnSuccess(state, onDone);
   return (
-    <Card>
-      <h3 className="mb-3 font-semibold">قبض مشاع</h3>
-      <form action={action} className="grid gap-3">
-        <FormField label="نوع (آب، برق، گاز...)">
-          <Input name="type" required />
-        </FormField>
-        <FormField label="دوره">
-          <DatePicker name="periodLabel" granularity="month" required placeholder="انتخاب ماه" />
-        </FormField>
-        <FormField label="مبلغ">
-          <MoneyInput name="amount" />
-        </FormField>
-        <FormField label="فایل">
-          <Input name="file" type="file" />
-        </FormField>
-        <FormAlert state={state} />
+    <form action={action} className="grid gap-3">
+      <FormField label="نوع (آب، برق، گاز...)">
+        <Input name="type" required />
+      </FormField>
+      <FormField label="دوره">
+        <DatePicker name="periodLabel" granularity="month" required placeholder="انتخاب ماه" />
+      </FormField>
+      <FormField label="مبلغ">
+        <MoneyInput name="amount" />
+      </FormField>
+      <FormField label="فایل">
+        <Input name="file" type="file" />
+      </FormField>
+      <FormAlert state={state} />
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={pending}>
-          ثبت قبض
+          {pending ? "در حال ثبت..." : "ثبت قبض"}
         </Button>
-      </form>
-    </Card>
+        {done ? (
+          <Button type="button" variant="outline" onClick={done}>
+            انصراف
+          </Button>
+        ) : null}
+      </div>
+    </form>
   );
 }
 
-export function FuturePlanForm() {
+export function FuturePlanForm({ onDone }: { onDone?: () => void }) {
   const [state, action, pending] = useActionState(createPlanAction, null);
+  const done = useCloseOnSuccess(state, onDone);
   return (
-    <Card>
-      <h3 className="mb-3 font-semibold">برنامه آینده</h3>
-      <form action={action} className="grid gap-3">
-        <FormField label="عنوان">
-          <Input name="title" required />
-        </FormField>
-        <FormField label="توضیح">
-          <Textarea name="description" required />
-        </FormField>
-        <FormField label="زمان تقریبی">
-          <DatePicker name="targetDate" />
-        </FormField>
-        <FormAlert state={state} />
+    <form action={action} className="grid gap-3">
+      <FormField label="عنوان">
+        <Input name="title" required />
+      </FormField>
+      <FormField label="توضیح">
+        <Textarea name="description" required />
+      </FormField>
+      <FormField label="زمان تقریبی">
+        <DatePicker name="targetDate" />
+      </FormField>
+      <FormAlert state={state} />
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={pending}>
-          ثبت برنامه
+          {pending ? "در حال ثبت..." : "ثبت برنامه"}
         </Button>
-      </form>
-    </Card>
+        {done ? (
+          <Button type="button" variant="outline" onClick={done}>
+            انصراف
+          </Button>
+        ) : null}
+      </div>
+    </form>
   );
 }
 
-export function DocumentForm() {
+export function DocumentForm({ onDone }: { onDone?: () => void }) {
   const [state, action, pending] = useActionState(uploadDocumentAction, null);
+  const done = useCloseOnSuccess(state, onDone);
   return (
-    <Card>
-      <h3 className="mb-3 font-semibold">بارگذاری سند</h3>
-      <form action={action} className="grid gap-3">
-        <FormField label="عنوان">
-          <Input name="title" required />
-        </FormField>
-        <FormField label="توضیح">
-          <Textarea name="description" />
-        </FormField>
-        <FormField label="فایل">
-          <Input name="file" type="file" required />
-        </FormField>
-        <FormAlert state={state} />
+    <form action={action} className="grid gap-3">
+      <FormField label="عنوان">
+        <Input name="title" required />
+      </FormField>
+      <FormField label="توضیح">
+        <Textarea name="description" />
+      </FormField>
+      <FormField label="فایل">
+        <Input name="file" type="file" required />
+      </FormField>
+      <FormAlert state={state} />
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={pending}>
-          بارگذاری
+          {pending ? "در حال بارگذاری..." : "بارگذاری"}
         </Button>
-      </form>
-    </Card>
+        {done ? (
+          <Button type="button" variant="outline" onClick={done}>
+            انصراف
+          </Button>
+        ) : null}
+      </div>
+    </form>
   );
 }
 
@@ -120,14 +157,13 @@ export function DeleteButton({
   label?: string;
 }) {
   return (
-    <Button
+    <IconAction
+      label={label}
+      icon="trash"
       variant="danger"
-      size="sm"
-      onClick={async () => {
-        if (confirm("حذف شود؟")) await action();
+      onClick={() => {
+        if (confirm("حذف شود؟")) void action();
       }}
-    >
-      {label}
-    </Button>
+    />
   );
 }

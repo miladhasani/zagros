@@ -25,8 +25,13 @@ export default async function UsersPage() {
     isAdmin: user.isAdmin,
     isSuperAdmin: user.isSuperAdmin,
     isActive: user.isActive,
-    ownerUnitIds: user.unitRoles.filter((row) => row.role === "OWNER").map((row) => row.unitId),
-    tenantUnitIds: user.unitRoles.filter((row) => row.role === "TENANT").map((row) => row.unitId),
+    deletedAt: user.deletedAt?.toISOString() ?? null,
+    ownerUnitIds: user.unitRoles
+      .filter((row) => row.role === "OWNER" && row.validTo == null)
+      .map((row) => row.unitId),
+    tenantUnitIds: user.unitRoles
+      .filter((row) => row.role === "TENANT" && row.validTo == null)
+      .map((row) => row.unitId),
   }));
 
   return (

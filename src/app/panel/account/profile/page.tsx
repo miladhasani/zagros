@@ -1,16 +1,20 @@
 import { Badge, Button, Card } from "@/components/atoms";
 import { PageHeader } from "@/components/molecules";
 import { ProfileForm } from "@/components/organisms/ProfileForm";
+import { faDigits } from "@/lib/format";
+import { isCurrentRole } from "@/lib/occupancy";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
 
 export default async function ProfilePage() {
   const user = await requireUser();
-  const unitRoles = await prisma.userUnitRole.findMany({
+  const unitRoles = (
+    await prisma.userUnitRole.findMany({
     where: { userId: user.id },
     include: { unit: true },
     orderBy: { unit: { number: "asc" } },
-  });
+  })
+  ).filter(isCurrentRole);
 
   const roles: string[] = [];
   if (user.isSuperAdmin) roles.push("مدیرکل");
@@ -56,7 +60,7 @@ export default async function ProfilePage() {
                   <ul className="space-y-1">
                     {unitRoles.map((row) => (
                       <li key={row.id}>
-                        واحد {row.unit.number} — {row.role === "OWNER" ? "مالک" : "مستاجر"}
+                        واحد {faDigits(row.unit.number)} — {row.role === "OWNER" ? "مالک" : "مستاجر"}
                       </li>
                     ))}
                   </ul>

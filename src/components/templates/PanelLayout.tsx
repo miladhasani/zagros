@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Container, Icon } from "@/components/atoms";
+import { faDigits } from "@/lib/format";
 import { Sidebar } from "@/components/organisms/Sidebar";
 import type { MenuItem } from "@/lib/menu";
 import { signOut } from "next-auth/react";
@@ -43,7 +44,7 @@ export function PanelShell({
             >
               <Icon name="menu" />
             </Button>
-            <p className="truncate text-sm font-medium text-ink-muted">{buildingName}</p>
+            <p className="truncate text-sm font-medium text-ink-muted">{faDigits(buildingName)}</p>
             <div className="flex items-center gap-1">
               <Button href="/panel/account/profile" variant="ghost" size="sm">
                 <Icon name="user" className="size-4" />

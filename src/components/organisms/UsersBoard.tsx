@@ -1,8 +1,10 @@
 "use client";
 
-import { Badge, Button } from "@/components/atoms";
+import { Badge, Button, HoverTip, Icon } from "@/components/atoms";
+import { AddButton, Modal } from "@/components/molecules";
 import { DataTable } from "@/components/organisms/DataTable";
 import { UserForm, UserRowActions, type UserFormUnit, type UserFormValue } from "@/components/organisms/UserForms";
+import { faDigits } from "@/lib/format";
 import { displayName, formatCardNumber } from "@/lib/user";
 import { useCallback, useState } from "react";
 
@@ -14,9 +16,18 @@ export function UsersBoard({
   units: UserFormUnit[];
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const [formKey, setFormKey] = useState(0);
   const [createdPassword, setCreatedPassword] = useState<{ name: string; password: string } | null>(null);
+  const [showDeleted, setShowDeleted] = useState(false);
+  const deletedCount = users.filter((user) => user.deletedAt).length;
+  const visibleUsers = showDeleted ? users : users.filter((user) => !user.deletedAt);
   const editing = users.find((user) => user.id === editingId);
+
+  function close() {
+    setOpen(false);
+    setEditingId(null);
+  }
 
   const resetForm = useCallback((result?: { password?: string; name?: string }) => {
     setEditingId(null);
@@ -34,18 +45,29 @@ export function UsersBoard({
           <p className="mt-1 font-mono text-xl tracking-widest" dir="ltr">
             {createdPassword.password}
           </p>
-          <p className="mt-2 text-sm">این رمز فقط همین یک‌بار نمایش داده می‌شود. فرم زیر برای کاربر بعدی خالی است.</p>
+          <p className="mt-2 text-sm">این رمز فقط همین یک‌بار نمایش داده می‌شود.</p>
         </div>
       ) : null}
-      <UserForm
-        key={`${editing?.id ?? "new"}-${formKey}`}
-        user={editing}
-        units={units}
-        onCancel={editing ? () => setEditingId(null) : undefined}
-        onSaved={resetForm}
-      />
-      <DataTable
-        rows={users}
+      <div className="grid gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+        <AddButton
+          label="کاربر جدید"
+          onClick={() => {
+            setCreatedPassword(null);
+            setEditingId(null);
+            setFormKey((key) => key + 1);
+            setOpen(true);
+          }}
+        />
+        {deletedCount ? (
+          <Button variant="outline" onClick={() => setShowDeleted((current) => !current)}>
+            {showDeleted ? "پنهان کردن حذف‌شده‌ها" : `نمایش حذف‌شده‌ها (${faDigits(deletedCount)})`}
+          </Button>
+        ) : null}
+        </div>
+        <DataTable
+        id="users"
+        rows={visibleUsers}
         rowKey={(row) => row.id}
         emptyTitle="کاربری ثبت نشده"
         mobileTitle={(row) => displayName(row)}
@@ -55,9 +77,9 @@ export function UsersBoard({
           {
             key: "phone",
             header: "شماره موبایل",
-            render: (row) => (row.phones.length ? row.phones.join("، ") : row.phone),
+            render: (row) => faDigits(row.phones.length ? row.phones.join("، ") : row.phone),
           },
-          { key: "nationalId", header: "کد ملی", render: (row) => row.nationalId ?? "—" },
+          { key: "nationalId", header: "کد ملی", render: (row) => (row.nationalId ? faDigits(row.nationalId) : "—") },
           {
             key: "cardNumber",
             header: "شماره کارت",
@@ -69,7 +91,7 @@ export function UsersBoard({
           {
             key: "active",
             header: "وضعیت",
-            render: (row) => (row.isActive ? "فعال" : "غیرفعال"),
+            render: (row) => (row.deletedAt ? "حذف‌شده" : row.isActive ? "فعال" : "غیرفعال"),
           },
           {
             key: "roles",
@@ -80,12 +102,12 @@ export function UsersBoard({
                 {row.isAdmin ? <Badge>هیئت مدیره</Badge> : null}
                 {row.ownerUnitIds.map((id) => (
                   <Badge key={`o-${id}`} variant="success">
-                    مالک {units.find((unit) => unit.id === id)?.number ?? ""}
+                    مالک {faDigits(units.find((unit) => unit.id === id)?.number ?? "")}
                   </Badge>
                 ))}
                 {row.tenantUnitIds.map((id) => (
                   <Badge key={`t-${id}`} variant="success">
-                    مستاجر {units.find((unit) => unit.id === id)?.number ?? ""}
+                    مستاجر {faDigits(units.find((unit) => unit.id === id)?.number ?? "")}
                   </Badge>
                 ))}
               </div>
@@ -95,23 +117,43 @@ export function UsersBoard({
             key: "actions",
             header: "عملیات",
             render: (row) => (
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setCreatedPassword(null);
-                    setEditingId(row.id);
-                  }}
-                >
-                  ویرایش
-                </Button>
-                {row.isSuperAdmin ? null : <UserRowActions userId={row.id} />}
+              <div className="flex items-center gap-1">
+                {row.deletedAt ? null : (
+                  <HoverTip label="ویرایش">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="size-9 min-h-9 px-0"
+                      aria-label="ویرایش"
+                      onClick={() => {
+                        setCreatedPassword(null);
+                        setEditingId(row.id);
+                        setOpen(true);
+                      }}
+                    >
+                      <Icon name="pencil" className="size-4" />
+                    </Button>
+                  </HoverTip>
+                )}
+                {row.isSuperAdmin ? null : <UserRowActions userId={row.id} deletedAt={row.deletedAt} />}
               </div>
             ),
           },
         ]}
-      />
+        />
+      </div>
+      <Modal open={open} title={editing ? "ویرایش کاربر" : "کاربر جدید"} onClose={close}>
+        <UserForm
+          key={`${editing?.id ?? "new"}-${formKey}`}
+          user={editing}
+          units={units}
+          onCancel={close}
+          onSaved={(result) => {
+            resetForm(result);
+            setOpen(false);
+          }}
+        />
+      </Modal>
     </div>
   );
 }

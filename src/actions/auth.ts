@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { writeAudit } from "@/lib/audit";
 import { auth } from "@/lib/auth";
+import { toLatinDigits } from "@/lib/phone";
 import { prisma } from "@/lib/prisma";
 import {
   collectCardNumbers,
@@ -187,18 +188,20 @@ export async function completeSetupAction(_: unknown, formData: FormData) {
     .filter(Boolean);
 
   for (const line of lines) {
-    const [number, floor, area] = line.split(/[,،]/).map((part) => part.trim());
-    if (!number) continue;
+    const [numberRaw, floorRaw, areaRaw] = line.split(/[,،]/).map((part) => toLatinDigits(part).trim());
+    if (!numberRaw) continue;
+    const floor = floorRaw ? Number(floorRaw) : null;
+    const area = areaRaw || null;
     await prisma.unit.upsert({
-      where: { number },
+      where: { number: numberRaw },
       update: {
-        floor: floor ? Number(floor) : undefined,
-        areaM2: area ? area : undefined,
+        floor: floor ?? undefined,
+        areaM2: area ?? undefined,
       },
       create: {
-        number,
-        floor: floor ? Number(floor) : null,
-        areaM2: area ? area : null,
+        number: numberRaw,
+        floor,
+        areaM2: area,
       },
     });
   }

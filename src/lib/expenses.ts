@@ -45,6 +45,11 @@ export async function ensureExpenseCategories() {
   }
 }
 
+export function isCargoElevatorName(name: string) {
+  const text = name.replace(/\s+/g, " ");
+  return text.includes("آسانسور باری") || text.includes("آسانسور بار") || text.includes("باربری");
+}
+
 export function jalaliParts(date: Date) {
   return {
     jalaliYear: Number(format(date, "yyyy")),

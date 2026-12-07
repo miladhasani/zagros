@@ -1,17 +1,22 @@
 "use client";
 
-import { createExpenseAction, deleteExpenseAction } from "@/actions/expenses";
-import { Button, Card, DatePicker, DateSpan, Input, MoneyInput, Select, Textarea } from "@/components/atoms";
-import { FormField } from "@/components/molecules";
+import { createExpenseAction, deleteExpenseAction, loadExpenseLog, updateExpenseAction } from "@/actions/expenses";
+import { Button, DatePicker, DateSpan, IconAction, Input, MoneyInput, Select, Textarea } from "@/components/atoms";
+import { AddButton, FormField, Modal } from "@/components/molecules";
+import { ColumnChooser, useColumnVisibility } from "@/components/organisms/ColumnChooser";
+import { ColumnSearchRow, columnNodeText, filterByColumns, useColumnFilters } from "@/components/organisms/ColumnSearch";
 import { expenseBasePath } from "@/lib/expenses";
+import { cn } from "@/lib/cn";
 import { faDigits, faMoney, parseMoneyInput } from "@/lib/format";
+import { toLatinDigits } from "@/lib/phone";
 import { JALALI_MONTHS, periodLabel } from "@/lib/jalali";
 import type { FundType } from "@prisma/client";
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 export type ExpenseRow = {
   id: string;
+  categoryId: string;
   categoryName: string;
   description: string;
   amount: string;
@@ -45,11 +50,40 @@ export function ExpensesBoard({
 }) {
   const total = expenses.reduce((sum, row) => sum + parseMoneyInput(row.amount), 0);
   const basePath = expenseBasePath(fund);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ExpenseRow | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  const [log, setLog] = useState<ExpenseLog | null>(null);
+  const [printLog, setPrintLog] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.expensePrint = fund === "RESERVE" ? "reserve" : "operating";
+    return () => {
+      delete document.documentElement.dataset.expensePrint;
+    };
+  }, [fund]);
+
+  useEffect(() => {
+    if (!printLog || !log) return;
+    document.documentElement.dataset.expenseLog = "1";
+    const cleanup = () => {
+      delete document.documentElement.dataset.expenseLog;
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.print();
+    setPrintLog(false);
+  }, [printLog, log]);
 
   return (
     <div className="grid gap-6">
-      <MonthToolbar year={year} month={month} basePath={basePath} />
-      {isStaff ? <ExpenseForm fund={fund} basePath={basePath} categories={categories} /> : null}
+      <div className="expense-screen grid gap-6">
+      <MonthToolbar
+        year={year}
+        month={month}
+        basePath={basePath}
+        onPrint={isStaff ? () => setLogOpen(true) : () => window.print()}
+      />
       <ExpenseReport
         buildingName={buildingName}
         printTitle={printTitle}
@@ -57,15 +91,76 @@ export function ExpensesBoard({
         currency={currency}
         year={year}
         month={month}
+        fund={fund}
         expenses={expenses}
         total={total}
         isStaff={isStaff}
+        onAdd={isStaff ? () => setAdding(true) : undefined}
+        onEdit={isStaff ? (row) => setEditing(row) : undefined}
       />
+      {isStaff ? (
+        <Modal open={adding} title="ثبت هزینه جدید" onClose={() => setAdding(false)}>
+          <ExpenseForm
+            fund={fund}
+            basePath={basePath}
+            categories={categories}
+            onDone={() => setAdding(false)}
+          />
+        </Modal>
+      ) : null}
+      {isStaff ? (
+        <Modal open={editing != null} title="ویرایش هزینه" onClose={() => setEditing(null)}>
+          {editing ? (
+            <ExpenseForm
+              key={editing.id}
+              fund={fund}
+              basePath={basePath}
+              categories={categories}
+              expense={editing}
+              onDone={() => setEditing(null)}
+            />
+          ) : null}
+        </Modal>
+      ) : null}
+      </div>
+      {isStaff ? (
+        <Modal open={logOpen} title="صدور گزارش" onClose={() => setLogOpen(false)} size="md">
+          <ExpenseLogForm
+            key={`${year}-${month}`}
+            fund={fund}
+            year={year}
+            month={month}
+            onDone={(next) => {
+              setLog(next);
+              setLogOpen(false);
+              setPrintLog(true);
+            }}
+          />
+        </Modal>
+      ) : null}
+      {log ? (
+        <ExpenseLogSheet
+          buildingName={buildingName}
+          printTitle={printTitle}
+          currency={currency}
+          log={log}
+        />
+      ) : null}
     </div>
   );
 }
 
-function MonthToolbar({ year, month, basePath }: { year: number; month: number; basePath: string }) {
+function MonthToolbar({
+  year,
+  month,
+  basePath,
+  onPrint,
+}: {
+  year: number;
+  month: number;
+  basePath: string;
+  onPrint: () => void;
+}) {
   const router = useRouter();
   const [nextYear, setNextYear] = useState(year);
   const [nextMonth, setNextMonth] = useState(month);
@@ -98,14 +193,17 @@ function MonthToolbar({ year, month, basePath }: { year: number; month: number; 
           ))}
         </Select>
         <Input
-          value={String(nextYear)}
+          value={faDigits(nextYear)}
           inputMode="numeric"
           className="sm:w-28"
-          onChange={(event) => setNextYear(Number(event.target.value.replace(/\D/g, "")) || nextYear)}
+          onChange={(event) => {
+            const latin = toLatinDigits(event.target.value).replace(/\D/g, "");
+            setNextYear(Number(latin) || nextYear);
+          }}
           onBlur={() => go(nextYear, nextMonth)}
         />
       </div>
-      <Button variant="secondary" onClick={() => window.print()}>
+      <Button variant="secondary" onClick={onPrint}>
         چاپ / PDF
       </Button>
     </div>
@@ -116,32 +214,43 @@ function ExpenseForm({
   fund,
   basePath,
   categories,
+  expense,
+  onDone,
 }: {
   fund: FundType;
   basePath: string;
   categories: { id: string; name: string }[];
+  expense?: ExpenseRow;
+  onDone?: () => void;
 }) {
-  const [state, action, pending] = useActionState(createExpenseAction, null);
+  const [state, action, pending] = useActionState(
+    expense ? updateExpenseAction : createExpenseAction,
+    null,
+  );
   const [formKey, setFormKey] = useState(0);
   const router = useRouter();
+  const options =
+    expense && !categories.some((item) => item.id === expense.categoryId)
+      ? [{ id: expense.categoryId, name: expense.categoryName }, ...categories]
+      : categories;
 
   useEffect(() => {
     if (state && "ok" in state && state.ok) {
       setFormKey((key) => key + 1);
       router.push(`${state.href ?? basePath}?year=${state.year}&month=${state.month}`);
       router.refresh();
+      onDone?.();
     }
-  }, [state, router, basePath]);
+  }, [state, router, basePath, onDone]);
 
   return (
-    <Card className="print:hidden">
-      <h2 className="mb-4 text-lg font-semibold">ثبت هزینه جدید</h2>
       <form key={formKey} action={action} className="grid gap-4 sm:grid-cols-2">
         <input type="hidden" name="fund" value={fund} />
-        <FormField label="نوع هزینه" hint="انواع را از مدیریت ← فهرست‌ها تعریف کنید.">
-          {categories.length ? (
-            <Select name="categoryId" required defaultValue={categories[0]?.id}>
-              {categories.map((item) => (
+        {expense ? <input type="hidden" name="expenseId" value={expense.id} /> : null}
+        <FormField label="نوع هزینه" hint={expense ? undefined : "انواع را از مدیریت ← فهرست‌ها تعریف کنید."}>
+          {options.length ? (
+            <Select name="categoryId" required defaultValue={expense?.categoryId ?? options[0]?.id}>
+              {options.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
                 </option>
@@ -153,31 +262,43 @@ function ExpenseForm({
         </FormField>
         <div className="sm:col-span-2">
           <FormField label="شرح">
-            <Textarea name="description" required className="min-h-24" />
+            <Textarea name="description" required className="min-h-24" defaultValue={expense?.description} />
           </FormField>
         </div>
         <FormField label="مبلغ">
-          <MoneyInput name="amount" required />
+          <MoneyInput name="amount" required defaultValue={expense?.amount} />
         </FormField>
         <FormField label="تاریخ پرداخت">
-          <DatePicker name="paidAt" defaultToday required />
+          <DatePicker name="paidAt" defaultValue={expense?.paidAt} defaultToday={!expense} required />
         </FormField>
         <FormField label="شماره تراکنش">
-          <Input name="transactionNumber" placeholder="اختیاری" />
+          <Input name="transactionNumber" placeholder="اختیاری" defaultValue={expense?.transactionNumber ?? ""} />
         </FormField>
-        <FormField label="پیوست فاکتور">
+        <FormField label="پیوست فاکتور" hint={expense?.filePath ? "فایل جدید، فاکتور فعلی را جایگزین می‌کند." : undefined}>
           <Input name="invoice" type="file" accept="image/*,.pdf,application/pdf" />
+          {expense?.filePath ? (
+            <a
+              className="mt-2 inline-block text-sm text-accent hover:underline"
+              href={`/api/files?path=${encodeURIComponent(expense.filePath)}`}
+            >
+              فاکتور فعلی
+            </a>
+          ) : null}
         </FormField>
         {state && "error" in state && state.error ? (
           <p className="text-sm text-danger sm:col-span-2">{state.error}</p>
         ) : null}
-        <div className="sm:col-span-2">
-          <Button type="submit" disabled={pending || !categories.length}>
-            {pending ? "در حال ثبت..." : "ثبت هزینه"}
+        <div className="flex flex-wrap gap-2 sm:col-span-2">
+          <Button type="submit" disabled={pending || !options.length}>
+            {pending ? "در حال ذخیره..." : expense ? "ذخیره تغییرات" : "ثبت هزینه"}
           </Button>
+          {onDone ? (
+            <Button type="button" variant="outline" onClick={onDone}>
+              انصراف
+            </Button>
+          ) : null}
         </div>
       </form>
-    </Card>
   );
 }
 
@@ -188,9 +309,12 @@ function ExpenseReport({
   currency,
   year,
   month,
+  fund,
   expenses,
   total,
   isStaff,
+  onAdd,
+  onEdit,
 }: {
   buildingName: string;
   printTitle: string;
@@ -198,89 +322,137 @@ function ExpenseReport({
   currency: string;
   year: number;
   month: number;
+  fund: FundType;
   expenses: ExpenseRow[];
   total: number;
   isStaff: boolean;
+  onAdd?: () => void;
+  onEdit?: (row: ExpenseRow) => void;
 }) {
   const router = useRouter();
+  const columns = [
+    { key: "category", header: "نوع", locked: true },
+    { key: "description", header: "شرح" },
+    { key: "paidAt", header: "تاریخ پرداخت" },
+    { key: "transaction", header: "شماره تراکنش" },
+    { key: "amount", header: "مبلغ", numeric: true },
+    { key: "file", header: "فاکتور", printHidden: true },
+    ...(isStaff ? [{ key: "actions", header: "عملیات", locked: true, printHidden: true }] : []),
+  ];
+  const { visible, toggle, reset } = useColumnVisibility(
+    `expenses-${fund.toLowerCase()}`,
+    columns.map(({ key, header, locked }) => ({ key, header, locked })),
+  );
+  const shown = columns.filter((column) => visible.includes(column.key));
+  const { queries, setQuery, active: filtering } = useColumnFilters();
+  const shownRows = useMemo(
+    () =>
+      filterByColumns(expenses, shown, queries, (row, column) =>
+        columnNodeText(expenseCell(row, column.key, currency, () => undefined, () => undefined)),
+      ),
+    [expenses, shown, queries, currency],
+  );
+  const footerAmount = filtering
+    ? shownRows.reduce((sum, row) => sum + parseMoneyInput(row.amount), 0)
+    : total;
+  const footerCount = filtering ? shownRows.length : expenses.length;
 
   return (
     <div className="expense-report">
-      <div className="mb-4">
-        <p className="hidden text-xl font-bold print:block">
-          {buildingName} — {printTitle}
-        </p>
-        <h2 className="text-lg font-semibold print:mt-1">هزینه‌های {periodLabel(year, month)}</h2>
-        <p className="mt-1 text-sm text-ink-muted print:hidden">{reportHint}</p>
+      <h1 className="expense-print-title">
+        {faDigits(buildingName)} — {printTitle} — {periodLabel(year, month)}
+      </h1>
+      <div className="expense-report-head mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">هزینه‌های {periodLabel(year, month)}</h2>
+          <p className="mt-1 text-sm text-ink-muted print:hidden">{reportHint}</p>
+        </div>
+        {expenses.length ? (
+          <ColumnChooser
+            columns={columns.map(({ key, header, locked }) => ({ key, header, locked }))}
+            visible={visible}
+            onToggle={toggle}
+            onReset={reset}
+          />
+        ) : null}
       </div>
+      {onAdd ? (
+        <div className="mb-3 print:hidden">
+          <AddButton label="ثبت هزینه" onClick={onAdd} />
+        </div>
+      ) : null}
 
       {expenses.length ? (
         <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface shadow-sm print:rounded-none print:border-border print:shadow-none">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-max border-collapse text-sm">
+            <table className="content-grid border-collapse text-sm">
               <thead className="bg-surface-muted text-ink-muted">
                 <tr>
-                  <th className="px-3 py-2.5 text-right font-medium">نوع</th>
-                  <th className="px-3 py-2.5 text-right font-medium">شرح</th>
-                  <th className="px-3 py-2.5 text-right font-medium">تاریخ پرداخت</th>
-                  <th className="px-3 py-2.5 text-right font-medium">شماره تراکنش</th>
-                  <th className="px-3 py-2.5 text-left font-medium">مبلغ</th>
-                  <th className="px-3 py-2.5 text-right font-medium print:hidden">فاکتور</th>
-                  {isStaff ? <th className="px-3 py-2.5 text-right font-medium print:hidden">عملیات</th> : null}
+                  {shown.map((column) => (
+                    <th
+                      key={column.key}
+                      data-col={column.key}
+                      className={cn(
+                        "px-3 py-2.5 font-medium",
+                        column.numeric ? "text-left" : "text-right",
+                        column.printHidden && "print:hidden",
+                      )}
+                    >
+                      {column.header}
+                    </th>
+                  ))}
                 </tr>
+                <ColumnSearchRow columns={shown} queries={queries} onChange={setQuery} />
               </thead>
               <tbody>
-                {expenses.map((row) => (
+                {shownRows.length ? null : (
+                  <tr>
+                    <td colSpan={shown.length} className="px-3 py-8 text-center text-ink-muted">
+                      موردی با این جستجو پیدا نشد.
+                    </td>
+                  </tr>
+                )}
+                {shownRows.map((row) => (
                   <tr key={row.id} className="border-t border-border">
-                    <td className="whitespace-nowrap px-3 py-2">{row.categoryName}</td>
-                    <td className="px-3 py-2">{row.description}</td>
-                    <td className="whitespace-nowrap px-3 py-2">
-                      <DateSpan value={row.paidAt} />
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2" dir="ltr">
-                      {row.transactionNumber ?? "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-left tabular-nums">
-                      {faMoney(parseMoneyInput(row.amount), currency)}
-                    </td>
-                    <td className="px-3 py-2 print:hidden">
-                      {row.filePath ? (
-                        <a
-                          className="text-accent hover:underline"
-                          href={`/api/files?path=${encodeURIComponent(row.filePath)}`}
-                        >
-                          دانلود
-                        </a>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    {isStaff ? (
-                      <td className="px-3 py-2 print:hidden">
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={async () => {
-                            if (!confirm("این هزینه حذف شود؟")) return;
-                            await deleteExpenseAction(row.id);
-                            router.refresh();
-                          }}
-                        >
-                          حذف
-                        </Button>
+                    {shown.map((column) => (
+                      <td
+                        key={column.key}
+                        data-col={column.key}
+                        className={cn(
+                          "px-3 py-2",
+                          column.key !== "description" && "whitespace-nowrap",
+                          column.numeric && "text-left tabular-nums",
+                          column.printHidden && "print:hidden",
+                        )}
+                        dir={column.key === "transaction" ? "ltr" : undefined}
+                      >
+                        {expenseCell(row, column.key, currency, () => onEdit?.(row), () => {
+                          void deleteExpenseAction(row.id).then(() => router.refresh());
+                        })}
                       </td>
-                    ) : null}
+                    ))}
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-border-strong bg-surface-muted font-medium">
-                  <td className="px-3 py-2.5" colSpan={4}>
-                    جمع هزینه‌ها ({faDigits(expenses.length)} مورد)
-                  </td>
-                  <td className="px-3 py-2.5 text-left tabular-nums">{faMoney(total, currency)}</td>
-                  <td className="print:hidden" />
-                  {isStaff ? <td className="print:hidden" /> : null}
+                  {shown.map((column, index) => (
+                    <td
+                      key={column.key}
+                      data-col={column.key}
+                      className={cn(
+                        "px-3 py-2.5",
+                        column.numeric && "text-left tabular-nums",
+                        column.printHidden && "print:hidden",
+                      )}
+                    >
+                      {column.key === "amount"
+                        ? faMoney(footerAmount, currency)
+                        : index === 0
+                          ? `جمع هزینه‌ها (${faDigits(footerCount)} مورد)`
+                          : ""}
+                    </td>
+                  ))}
                 </tr>
               </tfoot>
             </table>
@@ -292,5 +464,259 @@ function ExpenseReport({
         </p>
       )}
     </div>
+  );
+}
+
+function expenseCell(
+  row: ExpenseRow,
+  key: string,
+  currency: string,
+  onEdit: () => void,
+  onDelete: () => void,
+) {
+  if (key === "category") return row.categoryName;
+  if (key === "description") return faDigits(row.description);
+  if (key === "paidAt") return <DateSpan value={row.paidAt} />;
+  if (key === "transaction") return row.transactionNumber ? faDigits(row.transactionNumber) : "—";
+  if (key === "amount") return faMoney(parseMoneyInput(row.amount), currency);
+  if (key === "file") {
+    return row.filePath ? (
+      <a className="text-accent hover:underline" href={`/api/files?path=${encodeURIComponent(row.filePath)}`}>
+        دانلود
+      </a>
+    ) : (
+      "—"
+    );
+  }
+  if (key === "actions") {
+    return (
+      <div className="flex items-center gap-1">
+        <IconAction label="ویرایش" icon="pencil" onClick={onEdit} />
+        <IconAction
+          label="حذف"
+          icon="trash"
+          variant="danger"
+          onClick={() => {
+            if (!confirm("این هزینه حذف شود؟")) return;
+            onDelete();
+          }}
+        />
+      </div>
+    );
+  }
+  return null;
+}
+
+type ExpenseLog = {
+  fromYear: number;
+  fromMonth: number;
+  toYear: number;
+  toMonth: number;
+  opening: number;
+  closing: number;
+  deposited: number;
+  cargo: number | null;
+  expenses: {
+    id: string;
+    categoryName: string;
+    description: string;
+    amount: number;
+    paidAt: string;
+    transactionNumber: string | null;
+  }[];
+};
+
+function readLogYear(raw: string, fallback: number) {
+  const year = Number(toLatinDigits(raw).replace(/\D/g, ""));
+  return year >= 1300 && year <= 1500 ? year : fallback;
+}
+
+function ExpenseLogForm({
+  fund,
+  year,
+  month,
+  onDone,
+}: {
+  fund: FundType;
+  year: number;
+  month: number;
+  onDone: (log: ExpenseLog) => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const openingRaw = String(data.get("opening") ?? "").trim();
+    const closingRaw = String(data.get("closing") ?? "").trim();
+    if (!openingRaw || !closingRaw) {
+      setError("موجودی حساب قبل و پایان بازه را وارد کنید");
+      return;
+    }
+    const opening = parseMoneyInput(openingRaw);
+    const closing = parseMoneyInput(closingRaw);
+    if (opening < 0 || closing < 0) {
+      setError("موجودی حساب نمی‌تواند منفی باشد");
+      return;
+    }
+    setPending(true);
+    setError(null);
+    const result = await loadExpenseLog({
+      fund,
+      fromYear: readLogYear(String(data.get("fromYear") ?? ""), year),
+      fromMonth: Number(data.get("fromMonth")),
+      toYear: readLogYear(String(data.get("toYear") ?? ""), year),
+      toMonth: Number(data.get("toMonth")),
+    });
+    setPending(false);
+    if (!("ok" in result) || !result.ok) {
+      setError("error" in result ? result.error : "گزارش ساخته نشد");
+      return;
+    }
+    onDone({
+      fromYear: result.fromYear,
+      fromMonth: result.fromMonth,
+      toYear: result.toYear,
+      toMonth: result.toMonth,
+      opening,
+      closing,
+      deposited: result.deposited,
+      cargo: result.cargo,
+      expenses: result.expenses,
+    });
+  }
+
+  return (
+    <form onSubmit={submit} className="grid gap-4">
+      <p className="text-sm text-ink-muted">
+        بازه را انتخاب کنید. موجودی حساب بانکی را برای ابتدا و پایان همین بازه وارد کنید.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField label="از">
+          <div className="flex gap-2">
+            <Select name="fromMonth" defaultValue={String(month)} className="min-w-0 flex-1">
+              {JALALI_MONTHS.map((label, index) => (
+                <option key={label} value={index + 1}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Input name="fromYear" defaultValue={faDigits(year)} inputMode="numeric" className="w-24" />
+          </div>
+        </FormField>
+        <FormField label="تا">
+          <div className="flex gap-2">
+            <Select name="toMonth" defaultValue={String(month)} className="min-w-0 flex-1">
+              {JALALI_MONTHS.map((label, index) => (
+                <option key={label} value={index + 1}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Input name="toYear" defaultValue={faDigits(year)} inputMode="numeric" className="w-24" />
+          </div>
+        </FormField>
+        <FormField label="موجودی حساب قبل از بازه">
+          <MoneyInput name="opening" required />
+        </FormField>
+        <FormField label="موجودی حساب پایان بازه">
+          <MoneyInput name="closing" required />
+        </FormField>
+      </div>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={pending}>
+          {pending ? "در حال آماده‌سازی..." : "چاپ گزارش"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function logSpan(log: ExpenseLog) {
+  const start = periodLabel(log.fromYear, log.fromMonth);
+  const end = periodLabel(log.toYear, log.toMonth);
+  return start === end ? start : `${start} تا ${end}`;
+}
+
+function ExpenseLogSheet({
+  buildingName,
+  printTitle,
+  currency,
+  log,
+}: {
+  buildingName: string;
+  printTitle: string;
+  currency: string;
+  log: ExpenseLog;
+}) {
+  const total = log.expenses.reduce((sum, row) => sum + row.amount, 0);
+  const lines: { label: string; amount: number }[] = [
+    { label: "موجودی حساب قبل از بازه", amount: log.opening },
+    { label: "موجودی حساب پایان بازه", amount: log.closing },
+    { label: "جمع واریزی‌ها", amount: log.deposited },
+  ];
+  if (log.cargo != null) lines.push({ label: "دریافتی آسانسور باری", amount: log.cargo });
+
+  return (
+    <article className="expense-report expense-log-sheet">
+      <h1 className="expense-print-title">
+        {faDigits(buildingName)} — {printTitle} — {logSpan(log)}
+      </h1>
+      <table className="content-grid border-collapse text-sm">
+        <thead>
+          <tr>
+            <th data-col="category" className="px-3 py-2.5 text-right font-medium">نوع</th>
+            <th data-col="description" className="px-3 py-2.5 text-right font-medium">شرح</th>
+            <th data-col="paidAt" className="px-3 py-2.5 text-right font-medium">تاریخ پرداخت</th>
+            <th data-col="transaction" className="px-3 py-2.5 text-right font-medium">شماره تراکنش</th>
+            <th data-col="amount" className="px-3 py-2.5 text-left font-medium">مبلغ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {log.expenses.length ? (
+            log.expenses.map((row) => (
+              <tr key={row.id} className="border-t border-border">
+                <td data-col="category" className="px-3 py-2">{row.categoryName}</td>
+                <td data-col="description" className="px-3 py-2">{faDigits(row.description)}</td>
+                <td data-col="paidAt" className="px-3 py-2 whitespace-nowrap">
+                  <DateSpan value={row.paidAt} />
+                </td>
+                <td data-col="transaction" className="px-3 py-2 whitespace-nowrap" dir="ltr">
+                  {row.transactionNumber ? faDigits(row.transactionNumber) : "—"}
+                </td>
+                <td data-col="amount" className="px-3 py-2 text-left whitespace-nowrap tabular-nums">
+                  {faMoney(row.amount, currency)}
+                </td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td colSpan={5} className="px-3 py-6 text-center text-ink-muted">
+                در این بازه هزینه‌ای ثبت نشده است.
+              </td>
+            </tr>
+          )}
+        </tbody>
+        <tfoot>
+          <tr className="border-t-2 border-border-strong font-medium">
+            <td data-col="category" className="px-3 py-2.5">{`جمع هزینه‌ها (${faDigits(log.expenses.length)} مورد)`}</td>
+            <td data-col="description" />
+            <td data-col="paidAt" />
+            <td data-col="transaction" />
+            <td data-col="amount" className="px-3 py-2.5 text-left tabular-nums">{faMoney(total, currency)}</td>
+          </tr>
+        </tfoot>
+      </table>
+      <section className="expense-log-summary">
+        {lines.map((line) => (
+          <div key={line.label}>
+            <span>{line.label}</span>
+            <strong>{faMoney(line.amount, currency)}</strong>
+          </div>
+        ))}
+      </section>
+    </article>
   );
 }

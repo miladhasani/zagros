@@ -59,6 +59,7 @@ export async function ExpenseStatement({
         categories={categories}
         expenses={expenses.map((row) => ({
           id: row.id,
+          categoryId: row.categoryId,
           categoryName: row.category.name,
           description: row.description,
           amount: String(row.amount),

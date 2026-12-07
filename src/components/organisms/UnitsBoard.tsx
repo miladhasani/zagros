@@ -1,10 +1,12 @@
 "use client";
 
 import { deleteUnitAction } from "@/actions/units";
-import { Button } from "@/components/atoms";
-import { DeleteButton } from "@/components/organisms/CmsForms";
+import { IconAction } from "@/components/atoms";
+import { AddButton, Modal } from "@/components/molecules";
 import { DataTable } from "@/components/organisms/DataTable";
 import { UnitForm, type UnitFormUser, type UnitFormValue } from "@/components/organisms/UnitForm";
+import { UnitsTransfer } from "@/components/organisms/UnitsTransfer";
+import { faDigits } from "@/lib/format";
 import { useState } from "react";
 
 export function UnitsBoard({
@@ -15,30 +17,40 @@ export function UnitsBoard({
   users: UnitFormUser[];
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const editing = units.find((unit) => unit.id === editingId);
+
+  function close() {
+    setOpen(false);
+    setEditingId(null);
+  }
 
   return (
     <div className="grid gap-6">
-      <UnitForm
-        key={editing?.id ?? "new"}
-        unit={editing}
-        users={users}
-        onCancel={editing ? () => setEditingId(null) : undefined}
-      />
-      <DataTable
+      <UnitsTransfer units={units} />
+      <div className="grid gap-3">
+        <AddButton
+          label="واحد جدید"
+          onClick={() => {
+            setEditingId(null);
+            setOpen(true);
+          }}
+        />
+        <DataTable
+        id="units"
         rows={units}
         rowKey={(row) => row.id}
         emptyTitle="واحدی ثبت نشده"
-        mobileTitle={(row) => `واحد ${row.number}`}
+        mobileTitle={(row) => `واحد ${faDigits(row.number)}`}
         columns={[
-          { key: "number", header: "شماره واحد", render: (row) => row.number },
-          { key: "floor", header: "طبقه", render: (row) => row.floor ?? "—" },
-          { key: "area", header: "متراژ", numeric: true, render: (row) => row.areaM2 ?? "—" },
-          { key: "parking", header: "پارکینگ", render: (row) => String(row.parkingCount) },
-          { key: "storage", header: "انباری", render: (row) => String(row.storageCount) },
-          { key: "electricity", header: "شناسه برق", render: (row) => row.electricityBillId ?? "—" },
-          { key: "gas", header: "شناسه گاز", render: (row) => row.gasBillId ?? "—" },
-          { key: "water", header: "شناسه آب", render: (row) => row.waterBillId ?? "—" },
+          { key: "number", header: "شماره واحد", render: (row) => faDigits(row.number) },
+          { key: "floor", header: "طبقه", render: (row) => (row.floor == null ? "—" : faDigits(row.floor)) },
+          { key: "area", header: "متراژ", numeric: true, render: (row) => (row.areaM2 ? faDigits(row.areaM2) : "—") },
+          { key: "parking", header: "پارکینگ", render: (row) => faDigits(row.parkingCount) },
+          { key: "storage", header: "انباری", render: (row) => faDigits(row.storageCount) },
+          { key: "electricity", header: "شناسه برق", render: (row) => (row.electricityBillId ? faDigits(row.electricityBillId) : "—") },
+          { key: "gas", header: "شناسه گاز", render: (row) => (row.gasBillId ? faDigits(row.gasBillId) : "—") },
+          { key: "water", header: "شناسه آب", render: (row) => (row.waterBillId ? faDigits(row.waterBillId) : "—") },
           {
             key: "owners",
             header: "مالک",
@@ -52,22 +64,38 @@ export function UnitsBoard({
           {
             key: "residents",
             header: "نفرات ساکن",
-            render: (row) => (row.residentCount === 0 ? "۰ (خالی)" : String(row.residentCount)),
+            render: (row) => (row.residentCount === 0 ? "۰ (خالی)" : faDigits(row.residentCount)),
           },
           {
             key: "actions",
             header: "عملیات",
             render: (row) => (
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" onClick={() => setEditingId(row.id)}>
-                  ویرایش
-                </Button>
-                <DeleteButton action={deleteUnitAction.bind(null, row.id)} />
+              <div className="flex items-center gap-1">
+                <IconAction
+                  label="ویرایش"
+                  icon="pencil"
+                  onClick={() => {
+                    setEditingId(row.id);
+                    setOpen(true);
+                  }}
+                />
+                <IconAction
+                  label="حذف"
+                  icon="trash"
+                  variant="danger"
+                  onClick={() => {
+                    if (confirm("حذف شود؟")) void deleteUnitAction(row.id);
+                  }}
+                />
               </div>
             ),
           },
         ]}
-      />
+        />
+      </div>
+      <Modal open={open} title={editing ? `ویرایش واحد ${faDigits(editing.number)}` : "واحد جدید"} onClose={close}>
+        <UnitForm key={editing?.id ?? "new"} unit={editing} users={users} onCancel={close} onDone={close} />
+      </Modal>
     </div>
   );
 }

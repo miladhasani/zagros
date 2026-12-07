@@ -7,7 +7,7 @@ export default async function BillingPage() {
     <StatementScreen
       fund="OPERATING"
       title="صدور شارژ واحدها"
-      description="دوره ماهانه شارژ را بسازید، سهم هر واحد را ببینید و واریزی ثبت کنید."
+      description="دوره ماهانه شارژ را بسازید و صادر کنید. سهم و مانده هر واحد در وضعیت واحدها است."
     />
   );
 }

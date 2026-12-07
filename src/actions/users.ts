@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { UnitRole } from "@prisma/client";
 import { z } from "zod";
 import { writeAudit } from "@/lib/audit";
+import { syncRoles } from "@/lib/occupancy";
 import { randomPassword } from "@/lib/files";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
@@ -50,15 +51,21 @@ export async function upsertUserAction(_: unknown, formData: FormData) {
       OR: [{ phone: { in: phones } }, { phones: { hasSome: phones } }],
       ...(id ? { NOT: { id } } : {}),
     },
-    select: { id: true },
+    select: { id: true, deletedAt: true },
   });
+  if (existingPhone?.deletedAt) {
+    return { error: "این شماره برای کاربری است که حذف شده. از فهرست حذف‌شده‌ها بازیابی‌اش کنید." };
+  }
   if (existingPhone) return { error: "این شماره قبلاً ثبت شده است" };
 
   if (nationalId) {
     const existingNationalId = await prisma.user.findFirst({
       where: { nationalId, ...(id ? { NOT: { id } } : {}) },
-      select: { id: true },
+      select: { id: true, deletedAt: true },
     });
+    if (existingNationalId?.deletedAt) {
+      return { error: "این کد ملی برای کاربری است که حذف شده. از فهرست حذف‌شده‌ها بازیابی‌اش کنید." };
+    }
     if (existingNationalId) return { error: "این کد ملی قبلاً ثبت شده است" };
   }
 
@@ -86,9 +93,7 @@ export async function upsertUserAction(_: unknown, formData: FormData) {
       },
     });
 
-    await prisma.userUnitRole.deleteMany({ where: { userId: user.id } });
-    const rows = roleRows(user.id);
-    if (rows.length) await prisma.userUnitRole.createMany({ data: rows });
+    await syncRoles({ userId: user.id }, roleRows(user.id));
 
     await writeAudit({
       actorId: actor.id,
@@ -134,8 +139,7 @@ export async function upsertUserAction(_: unknown, formData: FormData) {
     },
   });
 
-  const rows = roleRows(user.id);
-  if (rows.length) await prisma.userUnitRole.createMany({ data: rows });
+  await syncRoles({ userId: user.id }, roleRows(user.id));
 
   await writeAudit({
     actorId: actor.id,
@@ -190,5 +194,65 @@ export async function resetUserPasswordAction(userId: string) {
     entityId: userId,
   });
   revalidatePath("/panel/settings/users");
+  revalidatePath("/panel/debts");
   return { password: temp, name: displayName(user) };
+}
+
+function revalidatePeople() {
+  revalidatePath("/panel/settings/users");
+  revalidatePath("/panel/settings/units");
+  revalidatePath("/panel/debts");
+  revalidatePath("/panel/unit/info");
+}
+
+export async function softDeleteUserAction(userId: string) {
+  const actor = await requireAdmin();
+  if (actor.id === userId) return { error: "نمی‌توانید حساب خود را حذف کنید" };
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) return { error: "کاربر یافت نشد" };
+  if (user.isSuperAdmin) return { error: "حساب مدیرکل قابل حذف نیست" };
+  if (user.deletedAt) return { error: "این کاربر قبلاً حذف شده است" };
+
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: userId },
+      data: { deletedAt: now, isActive: false },
+    }),
+    prisma.userUnitRole.updateMany({
+      where: { userId, validTo: null },
+      data: { validTo: now },
+    }),
+  ]);
+  await writeAudit({
+    actorId: actor.id,
+    action: "soft_delete",
+    entity: "User",
+    entityId: userId,
+    before: { isActive: user.isActive, deletedAt: null },
+    after: { isActive: false, deletedAt: now.toISOString() },
+  });
+  revalidatePeople();
+  return { ok: true };
+}
+
+export async function restoreUserAction(userId: string) {
+  const actor = await requireAdmin();
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) return { error: "کاربر یافت نشد" };
+  if (!user.deletedAt) return { error: "این کاربر حذف نشده است" };
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: { deletedAt: null, isActive: true },
+  });
+  await writeAudit({
+    actorId: actor.id,
+    action: "restore",
+    entity: "User",
+    entityId: userId,
+    after: { deletedAt: null, isActive: true },
+  });
+  revalidatePeople();
+  return { ok: true };
 }

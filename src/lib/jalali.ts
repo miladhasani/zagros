@@ -28,6 +28,17 @@ export function currentJalali() {
   };
 }
 
+export function jalaliParts(date: Date) {
+  return {
+    year: Number(format(date, "yyyy")),
+    month: Number(format(date, "M")),
+  };
+}
+
+export function isBeforeAzar1405(year: number, month: number) {
+  return year < 1405 || (year === 1405 && month < 9);
+}
+
 export function periodLabel(year: number, month: number) {
   return `${JALALI_MONTHS[month - 1] ?? month} ${digitsEnToFa(String(year))}`;
 }

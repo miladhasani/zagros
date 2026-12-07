@@ -83,8 +83,10 @@ model User {
   passwordHash    String
   mustSetPassword Boolean        @default(true)
   isActive        Boolean        @default(true)
+  deletedAt       DateTime?
   isSuperAdmin    Boolean        @default(false)
   isAdmin         Boolean        @default(false)
+  preferences     Json           @default("{}")
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
   unitRoles       UserUnitRole[]

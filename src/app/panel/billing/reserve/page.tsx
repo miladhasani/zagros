@@ -7,7 +7,7 @@ export default async function ReserveBillingPage() {
     <StatementScreen
       fund="RESERVE"
       title="صدور صندوق ذخیره"
-      description="دوره ماهانه صندوق ذخیره را بسازید، سهم هر مالک را ببینید و واریزی ثبت کنید."
+      description="دوره ماهانه صندوق ذخیره را بسازید و صادر کنید. سهم و مانده هر واحد در وضعیت واحدها است."
     />
   );
 }

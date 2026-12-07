@@ -2,7 +2,9 @@
 
 import { closePeriodAction, createPeriodAction, issuePeriodAction, regeneratePeriodAction } from "@/actions/billing";
 import { Button, Input, Select } from "@/components/atoms";
+import { faDigits } from "@/lib/format";
 import { JALALI_MONTHS, currentJalali } from "@/lib/jalali";
+import { toLatinDigits } from "@/lib/phone";
 import type { FundType } from "@prisma/client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -39,8 +41,11 @@ export function PeriodActions({
         ))}
       </Select>
       <Input
-        value={year}
-        onChange={(e) => setYear(Number(e.target.value))}
+        value={faDigits(year)}
+        onChange={(event) => {
+          const latin = toLatinDigits(event.target.value).replace(/\D/g, "");
+          if (latin) setYear(Number(latin));
+        }}
         className="sm:w-28"
         inputMode="numeric"
       />

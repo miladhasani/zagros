@@ -18,6 +18,13 @@ export const MENU: MenuItem[] = [
     roles: ["SUPER_ADMIN", "ADMIN", "OWNER", "TENANT"],
   },
   {
+    id: "unit-report",
+    label: "گزارش واحد",
+    href: "/panel/unit/report",
+    icon: "file",
+    roles: ["SUPER_ADMIN", "ADMIN", "OWNER", "TENANT"],
+  },
+  {
     id: "charges",
     label: "صورت‌حساب هزینه‌های شارژ",
     href: "/panel/charges",
@@ -66,13 +73,6 @@ export const MENU: MenuItem[] = [
     href: "/panel/documents",
     icon: "file",
     roles: ["SUPER_ADMIN", "ADMIN", "OWNER", "TENANT"],
-  },
-  {
-    id: "logs",
-    label: "گزارش تغییرات",
-    href: "/panel/logs",
-    icon: "logs",
-    roles: ["SUPER_ADMIN", "ADMIN"],
   },
   {
     id: "account",
@@ -157,6 +157,13 @@ export const MENU: MenuItem[] = [
         href: "/panel/settings/building",
         icon: "cog",
         roles: ["SUPER_ADMIN"],
+      },
+      {
+        id: "logs",
+        label: "گزارش تغییرات",
+        href: "/panel/logs",
+        icon: "logs",
+        roles: ["SUPER_ADMIN", "ADMIN"],
       },
     ],
   },

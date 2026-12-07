@@ -6,8 +6,8 @@ import {
   renameExpenseCategoryAction,
   restoreExpenseCategoryAction,
 } from "@/actions/expenses";
-import { Badge, Button, Card, Input } from "@/components/atoms";
-import { FormField } from "@/components/molecules";
+import { Badge, Button, IconAction, Input } from "@/components/atoms";
+import { AddButton, FormField, Modal } from "@/components/molecules";
 import { DataTable } from "@/components/organisms/DataTable";
 import { faDigits } from "@/lib/format";
 import type { FundType } from "@prisma/client";
@@ -61,19 +61,46 @@ function CategorySection({
   placeholder: string;
   categories: ExpenseCategoryRow[];
 }) {
+  const [editor, setEditor] = useState<"add" | ExpenseCategoryRow | null>(null);
+  const renaming = editor && editor !== "add" ? editor : null;
+
   return (
-    <div className="grid gap-6">
-      <Card>
-        <h2 className="mb-1 text-lg font-semibold">{title}</h2>
-        <p className="mb-4 text-sm text-ink-muted">{description}</p>
-        <AddCategoryForm fund={fund} placeholder={placeholder} />
-      </Card>
-      <CategoryTable categories={categories} />
-    </div>
+    <section className="grid gap-3">
+      <div>
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <p className="mt-1 text-sm text-ink-muted">{description}</p>
+      </div>
+      <AddButton label="افزودن" onClick={() => setEditor("add")} />
+      <CategoryTable
+        fund={fund}
+        categories={categories}
+        onRename={(row) => setEditor(row)}
+      />
+      <Modal
+        open={editor !== null}
+        size="md"
+        title={renaming ? "تغییر نام" : "نوع جدید"}
+        onClose={() => setEditor(null)}
+      >
+        {editor === "add" ? (
+          <AddCategoryForm fund={fund} placeholder={placeholder} onDone={() => setEditor(null)} />
+        ) : renaming ? (
+          <RenameCategoryForm category={renaming} onDone={() => setEditor(null)} />
+        ) : null}
+      </Modal>
+    </section>
   );
 }
 
-function AddCategoryForm({ fund, placeholder }: { fund: FundType; placeholder: string }) {
+function AddCategoryForm({
+  fund,
+  placeholder,
+  onDone,
+}: {
+  fund: FundType;
+  placeholder: string;
+  onDone?: () => void;
+}) {
   const [state, action, pending] = useActionState(createExpenseCategoryAction, null);
   const [formKey, setFormKey] = useState(0);
   const router = useRouter();
@@ -82,29 +109,84 @@ function AddCategoryForm({ fund, placeholder }: { fund: FundType; placeholder: s
     if (state && "ok" in state && state.ok) {
       setFormKey((key) => key + 1);
       router.refresh();
+      onDone?.();
     }
-  }, [state, router]);
+  }, [state, router, onDone]);
 
   return (
-    <form key={formKey} action={action} className="flex flex-wrap items-end gap-3">
+    <form key={formKey} action={action} className="grid gap-4">
       <input type="hidden" name="fund" value={fund} />
-      <div className="min-w-56 flex-1">
-        <FormField label="نوع جدید">
-          <Input name="name" required placeholder={placeholder} />
-        </FormField>
+      <FormField label="نوع جدید">
+        <Input name="name" required placeholder={placeholder} />
+      </FormField>
+      {state && "error" in state && state.error ? <p className="text-sm text-danger">{state.error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={pending}>
+          {pending ? "در حال ثبت..." : "افزودن"}
+        </Button>
+        {onDone ? (
+          <Button type="button" variant="outline" onClick={onDone}>
+            انصراف
+          </Button>
+        ) : null}
       </div>
-      <Button type="submit" disabled={pending}>
-        {pending ? "در حال ثبت..." : "افزودن"}
-      </Button>
-      {state && "error" in state && state.error ? (
-        <p className="w-full text-sm text-danger">{state.error}</p>
-      ) : null}
     </form>
   );
 }
 
-function CategoryTable({ categories }: { categories: ExpenseCategoryRow[] }) {
-  const [editingId, setEditingId] = useState<string | null>(null);
+function RenameCategoryForm({
+  category,
+  onDone,
+}: {
+  category: ExpenseCategoryRow;
+  onDone: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const router = useRouter();
+
+  return (
+    <form
+      className="grid gap-4"
+      action={async (formData) => {
+        setPending(true);
+        const result = await renameExpenseCategoryAction(formData);
+        setPending(false);
+        if (result && "error" in result && result.error) {
+          setError(result.error);
+          return;
+        }
+        setError(null);
+        router.refresh();
+        onDone();
+      }}
+    >
+      <input type="hidden" name="id" value={category.id} />
+      <FormField label="عنوان">
+        <Input name="name" defaultValue={category.name} required />
+      </FormField>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={pending}>
+          {pending ? "در حال ذخیره..." : "ذخیره"}
+        </Button>
+        <Button type="button" variant="outline" onClick={onDone}>
+          انصراف
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function CategoryTable({
+  fund,
+  categories,
+  onRename,
+}: {
+  fund: FundType;
+  categories: ExpenseCategoryRow[];
+  onRename: (row: ExpenseCategoryRow) => void;
+}) {
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
 
@@ -112,42 +194,17 @@ function CategoryTable({ categories }: { categories: ExpenseCategoryRow[] }) {
     <div className="grid gap-3">
       {error ? <p className="text-sm text-danger">{error}</p> : null}
       <DataTable
+        id={`expense-categories-${fund.toLowerCase()}`}
         rows={categories}
         rowKey={(row) => row.id}
         emptyTitle="هنوز نوعی تعریف نشده"
-        emptyDescription="اولین نوع هزینه را از فرم بالا اضافه کنید."
+        emptyDescription="اولین نوع هزینه را با دکمه افزودن ثبت کنید."
         mobileTitle={(row) => row.name}
         columns={[
           {
             key: "name",
             header: "عنوان",
-            render: (row) =>
-              editingId === row.id ? (
-                <form
-                  className="flex flex-wrap items-center gap-2"
-                  action={async (formData) => {
-                    const result = await renameExpenseCategoryAction(formData);
-                    if (result && "error" in result && result.error) {
-                      setError(result.error);
-                      return;
-                    }
-                    setError(null);
-                    setEditingId(null);
-                    router.refresh();
-                  }}
-                >
-                  <input type="hidden" name="id" value={row.id} />
-                  <Input name="name" defaultValue={row.name} required className="min-w-44" />
-                  <Button type="submit" size="sm">
-                    ذخیره
-                  </Button>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setEditingId(null)}>
-                    انصراف
-                  </Button>
-                </form>
-              ) : (
-                row.name
-              ),
+            render: (row) => row.name,
           },
           {
             key: "usage",
@@ -164,41 +221,34 @@ function CategoryTable({ categories }: { categories: ExpenseCategoryRow[] }) {
             key: "actions",
             header: "عملیات",
             render: (row) => (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex items-center gap-1">
                 {row.isActive ? (
                   <>
-                    <Button variant="outline" size="sm" onClick={() => setEditingId(row.id)}>
-                      تغییر نام
-                    </Button>
-                    <Button
+                    <IconAction label="تغییر نام" icon="pencil" onClick={() => onRename(row)} />
+                    <IconAction
+                      label="حذف"
+                      icon="trash"
                       variant="danger"
-                      size="sm"
-                      onClick={async () => {
+                      onClick={() => {
                         const message =
                           row.expenseCount > 0
                             ? `این نوع در ${faDigits(row.expenseCount)} هزینه استفاده شده. از فهرست حذف می‌شود ولی هزینه‌های قبلی همان نوع را نگه می‌دارند.`
                             : "این نوع از فهرست حذف شود؟";
                         if (!confirm(message)) return;
                         setError(null);
-                        await deleteExpenseCategoryAction(row.id);
-                        setEditingId(null);
-                        router.refresh();
+                        void deleteExpenseCategoryAction(row.id).then(() => router.refresh());
                       }}
-                    >
-                      حذف
-                    </Button>
+                    />
                   </>
                 ) : (
-                  <Button
+                  <IconAction
+                    label="بازگردانی به فهرست"
+                    icon="restore"
                     variant="secondary"
-                    size="sm"
-                    onClick={async () => {
-                      await restoreExpenseCategoryAction(row.id);
-                      router.refresh();
+                    onClick={() => {
+                      void restoreExpenseCategoryAction(row.id).then(() => router.refresh());
                     }}
-                  >
-                    بازگردانی به فهرست
-                  </Button>
+                  />
                 )}
               </div>
             ),

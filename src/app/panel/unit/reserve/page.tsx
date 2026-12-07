@@ -36,10 +36,11 @@ export default async function MyReservePage() {
         <StatCard
           label="مانده"
           value={faMoney(balance.remaining, currency)}
-          tone={balance.remaining > 0 ? "danger" : "success"}
+          tone={balance.remaining < 0 ? "danger" : balance.remaining > 0 ? "success" : "default"}
         />
       </div>
       <DataTable
+        id="unit-reserve-bills"
         rows={charges}
         rowKey={(row) => row.id}
         mobileTitle={(row) => periodLabel(row.period.jalaliYear, row.period.jalaliMonth)}
@@ -59,6 +60,7 @@ export default async function MyReservePage() {
       />
       <h2 className="mt-8 mb-3 font-semibold">واریزی‌ها</h2>
       <DataTable
+        id="unit-reserve-payments"
         rows={payments}
         rowKey={(row) => row.id}
         emptyTitle="واریزی ثبت نشده"

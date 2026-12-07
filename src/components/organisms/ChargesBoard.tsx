@@ -10,12 +10,13 @@ import {
   upsertAmenityAction,
   upsertOccasionalCatalogAction,
 } from "@/actions/billing";
-import { Button, Card, Input, MoneyInput, Select } from "@/components/atoms";
-import { FormField, KeyAmountField, type KeyAmountRow } from "@/components/molecules";
+import { Button, Card, IconAction, Input, MoneyInput, Select } from "@/components/atoms";
+import { AddButton, FormField, KeyAmountField, Modal, type KeyAmountRow } from "@/components/molecules";
+import { DataTable } from "@/components/organisms/DataTable";
 import { AMENITY_TYPE_LABEL, generalChargeShares } from "@/lib/billing";
-import { faMoney, parseMoneyInput } from "@/lib/format";
+import { faDigits, faMoney, parseMoneyInput } from "@/lib/format";
 import { AmenityType } from "@prisma/client";
-import { useActionState, useEffect, useMemo, useState } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export type ChargesUnit = { id: string; number: string; residentCount: number };
@@ -142,7 +143,7 @@ function GeneralChargeCard({
       <p className="mt-1 text-sm text-ink-muted">
         هزینه‌های ثابت بین همه واحدها تقسیم می‌شود. هزینه‌های متغیر فقط به نسبت تعداد نفرات ساکن محاسبه می‌شود.
       </p>
-      <form action={action} className="mt-5 grid gap-6 lg:grid-cols-2">
+      <form action={action} className="mt-5 grid gap-8">
         <FormField label="هزینه‌های ثابت">
           <KeyAmountField
             labelName="constantLabel"
@@ -167,7 +168,7 @@ function GeneralChargeCard({
             onChange={setVariables}
           />
         </FormField>
-        <div className="rounded-[var(--radius-md)] border border-border bg-surface-muted p-4 text-sm lg:col-span-2">
+        <div className="rounded-[var(--radius-md)] border border-border bg-surface-muted p-4 text-sm">
           <p className="font-medium text-ink">نحوه محاسبه</p>
           <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <PreviewStat label="جمع ثابت" value={faMoney(constantTotal, currency)} />
@@ -181,53 +182,14 @@ function GeneralChargeCard({
               value={totalPeople ? faMoney(sample.perPersonRate, currency) : "—"}
             />
           </dl>
-          {units.length ? (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[28rem] text-sm">
-                <thead className="text-ink-muted">
-                  <tr>
-                    <th className="py-2 text-right font-medium">واحد</th>
-                    <th className="py-2 text-right font-medium">نفرات</th>
-                    <th className="py-2 text-left font-medium">ثابت</th>
-                    <th className="py-2 text-left font-medium">متغیر</th>
-                    <th className="py-2 text-left font-medium">جمع</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {units.map((unit) => {
-                    const share = generalChargeShares({
-                      constantTotal,
-                      variableTotal,
-                      unitCount: units.length,
-                      totalPeople,
-                      residentCount: unit.residentCount,
-                    });
-                    return (
-                      <tr key={unit.id} className="border-t border-border">
-                        <td className="py-2">{unit.number}</td>
-                        <td className="py-2">{unit.residentCount === 0 ? "۰ (خالی)" : unit.residentCount}</td>
-                        <td className="py-2 text-left tabular-nums">{faMoney(share.constantShare, currency)}</td>
-                        <td className="py-2 text-left tabular-nums">{faMoney(share.variableShare, currency)}</td>
-                        <td className="py-2 text-left tabular-nums font-medium">
-                          {faMoney(share.total, currency)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="mt-3 text-ink-faint">برای پیش‌نمایش، ابتدا واحد تعریف کنید.</p>
-          )}
         </div>
         {state && "error" in state && state.error ? (
-          <p className="text-sm text-danger lg:col-span-2">{state.error}</p>
+          <p className="text-sm text-danger">{state.error}</p>
         ) : null}
         {state && "ok" in state && state.ok ? (
-          <p className="text-sm text-success lg:col-span-2">هزینه‌های شارژ عمومی ذخیره شد.</p>
+          <p className="text-sm text-success">هزینه‌های شارژ عمومی ذخیره شد.</p>
         ) : null}
-        <div className="lg:col-span-2">
+        <div>
           <Button type="submit" disabled={pending}>
             {pending ? "در حال ذخیره..." : "ذخیره شارژ عمومی"}
           </Button>
@@ -254,7 +216,7 @@ function ReserveChargeCard({
     <Card>
       <h2 className="text-lg font-semibold">شارژ صندوق مالکین</h2>
       <p className="mt-1 text-sm text-ink-muted">
-        مبلغ ماهانه برای هر واحد، در صورت‌حساب صندوق ذخیره مالکین ثبت می‌شود.
+        مبلغ ماهانه برای هر واحد در صورت‌حساب صندوق ذخیره مالکین ثبت می‌شود. اجاره انباری مشاع هم به صندوق همان واحد اضافه می‌شود.
       </p>
       <form action={action} className="mt-5 grid gap-4 sm:grid-cols-2">
         <FormField label="مبلغ ماهانه هر واحد">
@@ -302,260 +264,389 @@ function LevyCatalogCard({
   draftPeriodLabel: string | null;
   currency: string;
 }) {
-  const [catalogState, catalogAction, catalogPending] = useActionState(upsertOccasionalCatalogAction, null);
-  const [applyState, applyAction, applyPending] = useActionState(applyOccasionalLevyAction, null);
   const router = useRouter();
-  const [selectedCatalog, setSelectedCatalog] = useState(catalog[0]?.id ?? "");
-  const selected = catalog.find((item) => item.id === selectedCatalog);
-
-  useEffect(() => {
-    if (!catalog.some((item) => item.id === selectedCatalog)) {
-      setSelectedCatalog(catalog[0]?.id ?? "");
-    }
-  }, [catalog, selectedCatalog]);
-
-  useEffect(() => {
-    if ((catalogState && "ok" in catalogState) || (applyState && "ok" in applyState)) {
-      router.refresh();
-    }
-  }, [catalogState, applyState, router]);
+  const [addingType, setAddingType] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const applyLabel = kind === "FINE" ? "ثبت جریمه برای واحد" : "ثبت برای واحد";
 
   return (
     <Card>
       <h2 className="text-lg font-semibold">{title}</h2>
       <p className="mt-1 text-sm text-ink-muted">{description}</p>
-      <div className="mt-5 grid gap-6 lg:grid-cols-2">
-        <form action={catalogAction} className="grid gap-4">
-          <input type="hidden" name="kind" value={kind} />
-          <h3 className="font-medium">{kind === "FINE" ? "تعریف نوع جریمه" : "تعریف نوع شارژ"}</h3>
-          <FormField label="نام">
-            <Input name="name" required placeholder={namePlaceholder} />
-          </FormField>
-          <FormField label="مبلغ پیش‌فرض">
-            <MoneyInput name="amount" defaultValue="0" />
-          </FormField>
-          {catalogState && "error" in catalogState && catalogState.error ? (
-            <p className="text-sm text-danger">{catalogState.error}</p>
-          ) : null}
-          <Button type="submit" disabled={catalogPending}>
-            {catalogPending ? "در حال ذخیره..." : addLabel}
-          </Button>
-          <ul className="grid gap-2">
-            {catalog.map((item) => (
-              <li
-                key={item.id}
-                className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-border px-3 py-2 text-sm"
-              >
-                <span>
-                  {item.name}
-                  <span className="mr-2 text-ink-faint" dir="ltr">
-                    {faMoney(parseMoneyInput(item.amount), currency)}
-                  </span>
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={async () => {
-                    await deleteOccasionalCatalogAction(item.id);
-                    router.refresh();
+      <div className="mt-5 grid gap-3">
+        <h3 className="font-medium">{kind === "FINE" ? "انواع جریمه" : "انواع شارژ"}</h3>
+        <AddButton label={addLabel} onClick={() => setAddingType(true)} />
+        <DataTable
+          id={`charge-${kind.toLowerCase()}-catalog`}
+          rows={catalog}
+          rowKey={(row) => row.id}
+          emptyTitle="هنوز نوعی تعریف نشده"
+          mobileTitle={(row) => faDigits(row.name)}
+          columns={[
+            { key: "name", header: "نام", render: (row) => faDigits(row.name) },
+            {
+              key: "amount",
+              header: "مبلغ پیش‌فرض",
+              numeric: true,
+              render: (row) => faMoney(parseMoneyInput(row.amount), currency),
+            },
+            {
+              key: "actions",
+              header: "عملیات",
+              render: (row) => (
+                <IconAction
+                  label="حذف"
+                  icon="trash"
+                  variant="danger"
+                  onClick={() => {
+                    void deleteOccasionalCatalogAction(row.id).then(() => router.refresh());
                   }}
-                >
-                  حذف
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </form>
-        <form action={applyAction} className="grid gap-4">
-          <h3 className="font-medium">اعمال روی واحد</h3>
-          {draftPeriodLabel ? (
-            <p className="text-xs text-ink-faint">ثبت روی دوره پیش‌نویس {draftPeriodLabel}</p>
-          ) : (
-            <p className="text-xs text-danger">{applyError}</p>
-          )}
-          <FormField label={kind === "FINE" ? "نوع جریمه" : "نوع شارژ"}>
-            <Select
-              name="catalogItemId"
-              value={selectedCatalog}
-              onChange={(event) => setSelectedCatalog(event.target.value)}
-              disabled={!catalog.length}
-            >
-              {catalog.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-          </FormField>
-          <FormField label="واحد">
-            <Select name="unitId" disabled={!units.length}>
-              {units.map((unit) => (
-                <option key={unit.id} value={unit.id}>
-                  واحد {unit.number}
-                </option>
-              ))}
-            </Select>
-          </FormField>
-          <FormField label="مبلغ">
-            <MoneyInput name="amount" defaultValue={selected?.amount ?? "0"} key={selectedCatalog} />
-          </FormField>
-          <FormField label="توضیح">
-            <Input name="note" placeholder="اختیاری" />
-          </FormField>
-          {applyState && "error" in applyState && applyState.error ? (
-            <p className="text-sm text-danger">{applyState.error}</p>
-          ) : null}
-          <Button type="submit" disabled={applyPending || !draftPeriodLabel || !catalog.length}>
-            {applyPending ? "در حال ثبت..." : kind === "FINE" ? "ثبت جریمه برای واحد" : "ثبت برای واحد"}
-          </Button>
-          {levies.length ? (
-            <ul className="grid gap-2">
-              {levies.map((levy) => (
-                <li
-                  key={levy.id}
-                  className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-border px-3 py-2 text-sm"
-                >
-                  <span>
-                    {levy.catalogName} — واحد {units.find((unit) => unit.id === levy.unitId)?.number ?? "—"}
-                    {levy.note ? ` (${levy.note})` : ""}
-                    <span className="mr-2 text-ink-faint">
-                      {faMoney(parseMoneyInput(levy.amount), currency)}
-                    </span>
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={async () => {
-                      await deleteOccasionalLevyAction(levy.id);
-                      router.refresh();
-                    }}
-                  >
-                    حذف
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </form>
+                />
+              ),
+            },
+          ]}
+        />
       </div>
+      <div className="mt-6 grid gap-3">
+        <h3 className="font-medium">اعمال روی واحد</h3>
+        {draftPeriodLabel ? (
+          <p className="text-xs text-ink-faint">ثبت روی دوره پیش‌نویس {draftPeriodLabel}</p>
+        ) : (
+          <p className="text-xs text-danger">{applyError}</p>
+        )}
+        <AddButton
+          label={applyLabel}
+          disabled={!draftPeriodLabel || !catalog.length}
+          onClick={() => setApplying(true)}
+        />
+        <DataTable
+          id={`charge-${kind.toLowerCase()}-levies`}
+          rows={levies}
+          rowKey={(row) => row.id}
+          emptyTitle="موردی برای واحد ثبت نشده"
+          mobileTitle={(row) => faDigits(row.catalogName)}
+          columns={[
+            { key: "name", header: kind === "FINE" ? "جریمه" : "شارژ", render: (row) => faDigits(row.catalogName) },
+            {
+              key: "unit",
+              header: "واحد",
+              render: (row) => {
+                const number = units.find((unit) => unit.id === row.unitId)?.number;
+                return number ? faDigits(number) : "—";
+              },
+            },
+            { key: "note", header: "توضیح", render: (row) => (row.note ? faDigits(row.note) : "—") },
+            {
+              key: "amount",
+              header: "مبلغ",
+              numeric: true,
+              render: (row) => faMoney(parseMoneyInput(row.amount), currency),
+            },
+            {
+              key: "actions",
+              header: "عملیات",
+              render: (row) => (
+                <IconAction
+                  label="حذف"
+                  icon="trash"
+                  variant="danger"
+                  onClick={() => {
+                    void deleteOccasionalLevyAction(row.id).then(() => router.refresh());
+                  }}
+                />
+              ),
+            },
+          ]}
+        />
+      </div>
+      <Modal open={addingType} size="md" title={addLabel} onClose={() => setAddingType(false)}>
+        <CatalogForm
+          kind={kind}
+          namePlaceholder={namePlaceholder}
+          submitLabel={addLabel}
+          onDone={() => setAddingType(false)}
+        />
+      </Modal>
+      <Modal open={applying} title={applyLabel} onClose={() => setApplying(false)}>
+        <ApplyLevyForm
+          kind={kind}
+          catalog={catalog}
+          units={units}
+          submitLabel={applyLabel}
+          onDone={() => setApplying(false)}
+        />
+      </Modal>
     </Card>
   );
 }
+
+function CatalogForm({
+  kind,
+  namePlaceholder,
+  submitLabel,
+  onDone,
+}: {
+  kind: "OCCASIONAL" | "FINE";
+  namePlaceholder: string;
+  submitLabel: string;
+  onDone: () => void;
+}) {
+  const [state, action, pending] = useActionState(upsertOccasionalCatalogAction, null);
+  const router = useRouter();
+  const finished = useRef<unknown>(null);
+
+  useEffect(() => {
+    if (!state || !("ok" in state) || !state.ok || finished.current === state) return;
+    finished.current = state;
+    router.refresh();
+    onDone();
+  }, [state, router, onDone]);
+
+  return (
+    <form action={action} className="grid gap-4">
+      <input type="hidden" name="kind" value={kind} />
+      <FormField label="نام">
+        <Input name="name" required placeholder={namePlaceholder} />
+      </FormField>
+      <FormField label="مبلغ پیش‌فرض">
+        <MoneyInput name="amount" defaultValue="0" />
+      </FormField>
+      {state && "error" in state && state.error ? <p className="text-sm text-danger">{state.error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={pending}>
+          {pending ? "در حال ذخیره..." : submitLabel}
+        </Button>
+        <Button type="button" variant="outline" onClick={onDone}>
+          انصراف
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ApplyLevyForm({
+  kind,
+  catalog,
+  units,
+  submitLabel,
+  onDone,
+}: {
+  kind: "OCCASIONAL" | "FINE";
+  catalog: { id: string; name: string; amount: string }[];
+  units: ChargesUnit[];
+  submitLabel: string;
+  onDone: () => void;
+}) {
+  const [state, action, pending] = useActionState(applyOccasionalLevyAction, null);
+  const router = useRouter();
+  const [selectedCatalog, setSelectedCatalog] = useState(catalog[0]?.id ?? "");
+  const selected = catalog.find((item) => item.id === selectedCatalog);
+  const finished = useRef<unknown>(null);
+
+  useEffect(() => {
+    if (!state || !("ok" in state) || !state.ok || finished.current === state) return;
+    finished.current = state;
+    router.refresh();
+    onDone();
+  }, [state, router, onDone]);
+
+  return (
+    <form action={action} className="grid gap-4 sm:grid-cols-2">
+      <FormField label={kind === "FINE" ? "نوع جریمه" : "نوع شارژ"}>
+        <Select
+          name="catalogItemId"
+          value={selectedCatalog}
+          onChange={(event) => setSelectedCatalog(event.target.value)}
+          disabled={!catalog.length}
+        >
+          {catalog.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="واحد">
+        <Select name="unitId" disabled={!units.length}>
+          {units.map((unit) => (
+            <option key={unit.id} value={unit.id}>
+              واحد {faDigits(unit.number)}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="مبلغ">
+        <MoneyInput name="amount" defaultValue={selected?.amount ?? "0"} key={selectedCatalog} />
+      </FormField>
+      <FormField label="توضیح">
+        <Input name="note" placeholder="اختیاری" />
+      </FormField>
+      {state && "error" in state && state.error ? (
+        <p className="text-sm text-danger sm:col-span-2">{state.error}</p>
+      ) : null}
+      <div className="flex flex-wrap gap-2 sm:col-span-2">
+        <Button type="submit" disabled={pending || !catalog.length}>
+          {pending ? "در حال ثبت..." : submitLabel}
+        </Button>
+        <Button type="button" variant="outline" onClick={onDone}>
+          انصراف
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+type AmenityRow = {
+  id: string;
+  type: AmenityType;
+  name: string;
+  monthlyFee: string;
+  unitId: string | null;
+};
 
 function AmenitiesCard({
   amenities,
   units,
   currency,
 }: {
-  amenities: {
-    id: string;
-    type: AmenityType;
-    name: string;
-    monthlyFee: string;
-    unitId: string | null;
-  }[];
+  amenities: AmenityRow[];
   units: ChargesUnit[];
   currency: string;
 }) {
-  const [state, action, pending] = useActionState(upsertAmenityAction, null);
   const router = useRouter();
-  useEffect(() => {
-    if (state && "ok" in state && state.ok) router.refresh();
-  }, [state, router]);
+  const [editor, setEditor] = useState<"add" | AmenityRow | null>(null);
+  const editing = editor && editor !== "add" ? editor : null;
 
   return (
     <Card>
       <h2 className="text-lg font-semibold">امکانات اشتراکی</h2>
       <p className="mt-1 text-sm text-ink-muted">
-        انباری، پارکینگ یا فضای اضافه ساختمان را اینجا تعریف کنید و به واحد واگذار کنید. پارکینگ و انباری همراه واحد جداگانه حساب نمی‌شود.
+        انباری، پارکینگ یا فضای اضافه ساختمان را اینجا تعریف کنید و به واحد واگذار کنید. اجاره انباری مشاع درآمد صندوق ذخیره مالکین است. پارکینگ و سایر امکانات به شارژ همان واحد اضافه می‌شود.
       </p>
-      <form action={action} className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <FormField label="نوع">
-          <Select name="type" defaultValue="STORAGE">
-            {Object.entries(AMENITY_TYPE_LABEL).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        <FormField label="نام">
-          <Input name="name" required placeholder="مثلاً انباری B-3" />
-        </FormField>
-        <FormField label="اجاره ماهانه">
-          <MoneyInput name="monthlyFee" defaultValue="0" />
-        </FormField>
-        <FormField label="واگذار به واحد">
-          <Select name="unitId" defaultValue="">
-            <option value="">بدون واگذاری</option>
-            {units.map((unit) => (
-              <option key={unit.id} value={unit.id}>
-                واحد {unit.number}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        {state && "error" in state && state.error ? (
-          <p className="text-sm text-danger sm:col-span-2 lg:col-span-4">{state.error}</p>
+      <div className="mt-5 grid gap-3">
+        <AddButton label="افزودن امکان" onClick={() => setEditor("add")} />
+        <DataTable
+          id="charge-amenities"
+          rows={amenities}
+          rowKey={(row) => row.id}
+          emptyTitle="هنوز امکان اشتراکی تعریف نشده است"
+          mobileTitle={(row) => faDigits(row.name)}
+          columns={[
+            { key: "type", header: "نوع", render: (row) => AMENITY_TYPE_LABEL[row.type] },
+            { key: "name", header: "نام", render: (row) => faDigits(row.name) },
+            {
+              key: "fee",
+              header: "اجاره ماهانه",
+              numeric: true,
+              render: (row) => faMoney(parseMoneyInput(row.monthlyFee), currency),
+            },
+            {
+              key: "unit",
+              header: "واحد",
+              render: (row) => {
+                if (!row.unitId) return "بدون واگذاری";
+                const number = units.find((unit) => unit.id === row.unitId)?.number;
+                return number ? faDigits(number) : "—";
+              },
+            },
+            {
+              key: "actions",
+              header: "عملیات",
+              render: (row) => (
+                <div className="flex items-center gap-1">
+                  <IconAction label="ویرایش" icon="pencil" onClick={() => setEditor(row)} />
+                  <IconAction
+                    label="حذف"
+                    icon="trash"
+                    variant="danger"
+                    onClick={() => {
+                      void deleteAmenityAction(row.id).then(() => router.refresh());
+                    }}
+                  />
+                </div>
+              ),
+            },
+          ]}
+        />
+      </div>
+      <Modal
+        open={editor !== null}
+        title={editing ? "ویرایش امکان" : "افزودن امکان"}
+        onClose={() => setEditor(null)}
+      >
+        {editor ? (
+          <AmenityForm
+            key={editing?.id ?? "new"}
+            amenity={editing ?? undefined}
+            units={units}
+            onDone={() => setEditor(null)}
+          />
         ) : null}
-        <div className="sm:col-span-2 lg:col-span-4">
-          <Button type="submit" disabled={pending}>
-            {pending ? "در حال ذخیره..." : "افزودن امکان"}
-          </Button>
-        </div>
-      </form>
-      <ul className="mt-5 grid gap-2">
-        {amenities.length === 0 ? (
-          <p className="text-sm text-ink-faint">هنوز امکان اشتراکی تعریف نشده است.</p>
-        ) : (
-          amenities.map((amenity) => (
-            <li
-              key={amenity.id}
-              className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-border px-3 py-3 sm:flex-row sm:items-center"
-            >
-              <div className="min-w-0 flex-1 text-sm">
-                <p className="font-medium">
-                  {AMENITY_TYPE_LABEL[amenity.type]} — {amenity.name}
-                </p>
-                <p className="text-ink-faint">
-                  {faMoney(parseMoneyInput(amenity.monthlyFee), currency)}
-                  {amenity.unitId
-                    ? ` — واحد ${units.find((unit) => unit.id === amenity.unitId)?.number ?? ""}`
-                    : " — بدون واگذاری"}
-                </p>
-              </div>
-              <form action={upsertAmenityAction} className="flex flex-wrap items-center gap-2">
-                <input type="hidden" name="id" value={amenity.id} />
-                <input type="hidden" name="name" value={amenity.name} />
-                <input type="hidden" name="type" value={amenity.type} />
-                <input type="hidden" name="monthlyFee" value={amenity.monthlyFee} />
-                <Select name="unitId" defaultValue={amenity.unitId ?? ""} className="sm:w-40">
-                  <option value="">بدون واگذاری</option>
-                  {units.map((unit) => (
-                    <option key={unit.id} value={unit.id}>
-                      واحد {unit.number}
-                    </option>
-                  ))}
-                </Select>
-                <Button type="submit" variant="secondary" size="sm">
-                  واگذاری
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={async () => {
-                    await deleteAmenityAction(amenity.id);
-                    router.refresh();
-                  }}
-                >
-                  حذف
-                </Button>
-              </form>
-            </li>
-          ))
-        )}
-      </ul>
+      </Modal>
     </Card>
+  );
+}
+
+function AmenityForm({
+  amenity,
+  units,
+  onDone,
+}: {
+  amenity?: AmenityRow;
+  units: ChargesUnit[];
+  onDone: () => void;
+}) {
+  const [state, action, pending] = useActionState(upsertAmenityAction, null);
+  const router = useRouter();
+  const finished = useRef<unknown>(null);
+
+  useEffect(() => {
+    if (!state || !("ok" in state) || !state.ok || finished.current === state) return;
+    finished.current = state;
+    router.refresh();
+    onDone();
+  }, [state, router, onDone]);
+
+  return (
+    <form action={action} className="grid gap-4 sm:grid-cols-2">
+      {amenity ? <input type="hidden" name="id" value={amenity.id} /> : null}
+      <FormField label="نوع">
+        <Select name="type" defaultValue={amenity?.type ?? "STORAGE"}>
+          {Object.entries(AMENITY_TYPE_LABEL).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="نام">
+        <Input name="name" required defaultValue={amenity?.name ? faDigits(amenity.name) : ""} placeholder="مثلاً انباری B-۳" />
+      </FormField>
+      <FormField label="اجاره ماهانه">
+        <MoneyInput name="monthlyFee" defaultValue={amenity?.monthlyFee ?? "0"} />
+      </FormField>
+      <FormField label="واگذار به واحد">
+        <Select name="unitId" defaultValue={amenity?.unitId ?? ""}>
+          <option value="">بدون واگذاری</option>
+          {units.map((unit) => (
+            <option key={unit.id} value={unit.id}>
+              واحد {faDigits(unit.number)}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      {state && "error" in state && state.error ? (
+        <p className="text-sm text-danger sm:col-span-2">{state.error}</p>
+      ) : null}
+      <div className="flex flex-wrap gap-2 sm:col-span-2">
+        <Button type="submit" disabled={pending}>
+          {pending ? "در حال ذخیره..." : amenity ? "ذخیره" : "افزودن امکان"}
+        </Button>
+        <Button type="button" variant="outline" onClick={onDone}>
+          انصراف
+        </Button>
+      </div>
+    </form>
   );
 }
 

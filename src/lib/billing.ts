@@ -6,6 +6,7 @@ import {
   PeriodStatus,
 } from "@prisma/client";
 import { moneyNumber } from "@/lib/format";
+import { currentJalali } from "@/lib/jalali";
 import { prisma } from "@/lib/prisma";
 
 function roundMoney(value: number) {
@@ -66,19 +67,33 @@ export async function generatePeriodCharges(periodId: string) {
   await prisma.unitCharge.deleteMany({ where: { periodId } });
 
   if (period.fund === FundType.RESERVE) {
-    const reserve = await prisma.chargeItem.findFirst({
-      where: { kind: ChargeKind.RESERVE, isActive: true },
-    });
+    const [reserve, storages] = await Promise.all([
+      prisma.chargeItem.findFirst({
+        where: { kind: ChargeKind.RESERVE, isActive: true },
+      }),
+      prisma.buildingAmenity.findMany({
+        where: { type: AmenityType.STORAGE, unitId: { not: null } },
+      }),
+    ]);
     const amount = reserve ? roundMoney(moneyNumber(reserve.amount)) : 0;
     for (const unit of units) {
+      const lines: { chargeItemId?: string; label: string; amount: number }[] = [];
+      if (reserve) {
+        lines.push({ chargeItemId: reserve.id, label: reserve.name, amount });
+      }
+      for (const amenity of storages.filter((row) => row.unitId === unit.id)) {
+        lines.push({
+          label: `اجاره انباری مشاع — ${amenity.name}`,
+          amount: roundMoney(moneyNumber(amenity.monthlyFee)),
+        });
+      }
+      const total = lines.reduce((sum, line) => sum + line.amount, 0);
       await prisma.unitCharge.create({
         data: {
           unitId: unit.id,
           periodId,
-          total: amount,
-          lines: reserve
-            ? { create: [{ chargeItemId: reserve.id, label: reserve.name, amount }] }
-            : undefined,
+          total,
+          lines: lines.length ? { create: lines } : undefined,
         },
       });
     }
@@ -134,7 +149,9 @@ export async function generatePeriodCharges(periodId: string) {
       });
     }
 
-    for (const amenity of amenities.filter((row) => row.unitId === unit.id)) {
+    for (const amenity of amenities.filter(
+      (row) => row.unitId === unit.id && row.type !== AmenityType.STORAGE,
+    )) {
       lines.push({
         label: `${AMENITY_TYPE_LABEL[amenity.type]} اضافه — ${amenity.name}`,
         amount: roundMoney(moneyNumber(amenity.monthlyFee)),
@@ -165,6 +182,37 @@ export async function generatePeriodCharges(periodId: string) {
   }
 }
 
+export function monthHasEnded(
+  year: number,
+  month: number,
+  asOf: { year: number; month: number },
+) {
+  return year < asOf.year || (year === asOf.year && month < asOf.month);
+}
+
+/** Unpaid charge from months that have already ended. `paid` retires the oldest month first.
+ *  Payments dated in the current month are not part of this balance; pass only earlier payments. */
+export function unpaidBeforeCurrentMonth(
+  charges: { year: number; month: number; amount: number }[],
+  paid: number,
+  asOf: { year: number; month: number } = currentJalali(),
+) {
+  const ordered = [...charges].sort((a, b) => a.year - b.year || a.month - b.month);
+  let credit = Math.max(paid, 0);
+  let past = 0;
+  for (const charge of ordered) {
+    const ended = monthHasEnded(charge.year, charge.month, asOf);
+    if (charge.amount < 0) {
+      if (ended) past += charge.amount;
+      continue;
+    }
+    const applied = Math.min(charge.amount, credit);
+    credit -= applied;
+    if (ended) past += charge.amount - applied;
+  }
+  return roundMoney(past);
+}
+
 export async function unitBalance(unitId: string, fund: FundType) {
   const charges = await prisma.unitCharge.findMany({
     where: {
@@ -177,7 +225,7 @@ export async function unitBalance(unitId: string, fund: FundType) {
   });
   const charged = charges.reduce((sum, row) => sum + moneyNumber(row.total), 0);
   const paid = payments.reduce((sum, row) => sum + moneyNumber(row.amount), 0);
-  return { charged, paid, remaining: charged - paid };
+  return { charged, paid, remaining: roundMoney(paid - charged) };
 }
 
 export const FUND_LABEL: Record<FundType, string> = {

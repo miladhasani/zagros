@@ -3,6 +3,7 @@
 import { updateBuildingAction } from "@/actions/billing";
 import { Button, Card, Input } from "@/components/atoms";
 import { FormField } from "@/components/molecules";
+import { faDigits } from "@/lib/format";
 import { useActionState } from "react";
 
 export function BuildingForm({
@@ -19,10 +20,10 @@ export function BuildingForm({
     <Card>
       <form action={action} className="grid gap-4">
         <FormField label="نام ساختمان">
-          <Input name="name" defaultValue={name} required />
+          <Input name="name" defaultValue={faDigits(name)} required />
         </FormField>
         <FormField label="آدرس">
-          <Input name="address" defaultValue={address ?? ""} />
+          <Input name="address" defaultValue={address ? faDigits(address) : ""} />
         </FormField>
         <FormField label="واحد پول">
           <Input name="currency" defaultValue={currency} />

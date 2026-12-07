@@ -35,11 +35,12 @@ export default async function MyChargePage() {
         <StatCard
           label="مانده"
           value={faMoney(balance.remaining, currency)}
-          tone={balance.remaining > 0 ? "danger" : "success"}
+          tone={balance.remaining < 0 ? "danger" : balance.remaining > 0 ? "success" : "default"}
         />
       </div>
       <h2 className="mb-3 font-semibold">صورت‌حساب‌ها</h2>
       <DataTable
+        id="unit-charge-bills"
         rows={charges}
         rowKey={(row) => row.id}
         mobileTitle={(row) => periodLabel(row.period.jalaliYear, row.period.jalaliMonth)}
@@ -59,6 +60,7 @@ export default async function MyChargePage() {
       />
       <h2 className="mt-8 mb-3 font-semibold">واریزی‌ها</h2>
       <DataTable
+        id="unit-charge-payments"
         rows={payments}
         rowKey={(row) => row.id}
         emptyTitle="واریزی ثبت نشده"

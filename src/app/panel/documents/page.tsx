@@ -1,5 +1,5 @@
 import { deleteDocumentAction } from "@/actions/documents";
-import { PageHeader } from "@/components/molecules";
+import { FormDialog, PageHeader } from "@/components/molecules";
 import { DeleteButton, DocumentForm } from "@/components/organisms/CmsForms";
 import { DataTable } from "@/components/organisms/DataTable";
 import { DateSpan } from "@/components/atoms";
@@ -19,12 +19,14 @@ export default async function DocumentsPage() {
         title="اسناد"
         description="اسناد مهم ساختمان برای مشاهده ساکنین."
       />
-      {access.isStaff ? (
-        <div className="mb-6">
-          <DocumentForm />
-        </div>
-      ) : null}
+      <div className="grid gap-3">
+        {access.isStaff ? (
+          <FormDialog label="بارگذاری سند" title="بارگذاری سند" size="md">
+            <DocumentForm />
+          </FormDialog>
+        ) : null}
       <DataTable
+        id="documents"
         rows={docs}
         rowKey={(row) => row.id}
         emptyTitle="سندی بارگذاری نشده"
@@ -58,6 +60,7 @@ export default async function DocumentsPage() {
             : []),
         ]}
       />
+      </div>
     </>
   );
 }

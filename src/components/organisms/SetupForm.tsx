@@ -3,6 +3,7 @@
 import { completeSetupAction } from "@/actions/auth";
 import { Button, Card, Input, Textarea } from "@/components/atoms";
 import { FormField, PageHeader } from "@/components/molecules";
+import { faDigits } from "@/lib/format";
 import { useActionState } from "react";
 
 export function SetupForm({ defaultName }: { defaultName: string }) {
@@ -29,7 +30,7 @@ export function SetupForm({ defaultName }: { defaultName: string }) {
             label="واحدها"
             hint="هر خط یک واحد. می‌توانید بنویسید: ۱۰۱ یا ۱۰۱,۱,۱۲۰ (شماره، طبقه، متراژ)"
           >
-            <Textarea name="units" rows={8} placeholder={"101,1,120\n102,1,95"} />
+            <Textarea name="units" rows={8} placeholder={faDigits("101,1,120\n102,1,95")} />
           </FormField>
           {state?.error ? <p className="text-sm text-danger">{state.error}</p> : null}
           <Button type="submit" disabled={pending}>

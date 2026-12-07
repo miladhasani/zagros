@@ -3,7 +3,7 @@ import {
   deletePlanAction,
   deleteUtilityBillAction,
 } from "@/actions/landing";
-import { PageHeader } from "@/components/molecules";
+import { FormDialog, PageHeader } from "@/components/molecules";
 import {
   AnnouncementForm,
   DeleteButton,
@@ -26,13 +26,13 @@ export default async function LandingCmsPage() {
   return (
     <>
       <PageHeader title="محتوای صفحه اصلی" description="اخبار، قبض‌ها و برنامه‌هایی که در صفحه عمومی دیده می‌شوند." />
-      <div className="mb-8 grid gap-4 lg:grid-cols-3">
-        <AnnouncementForm />
-        <UtilityBillForm />
-        <FuturePlanForm />
-      </div>
-      <h2 className="mb-3 font-semibold">اخبار</h2>
+      <section className="grid gap-3">
+        <h2 className="font-semibold">اخبار</h2>
+        <FormDialog label="خبر جدید" title="خبر جدید" size="md">
+          <AnnouncementForm />
+        </FormDialog>
       <DataTable
+        id="landing-news"
         rows={news}
         rowKey={(row) => row.id}
         emptyTitle="خبری نیست"
@@ -47,8 +47,14 @@ export default async function LandingCmsPage() {
           },
         ]}
       />
-      <h2 className="mt-8 mb-3 font-semibold">قبض‌ها</h2>
+      </section>
+      <section className="mt-8 grid gap-3">
+        <h2 className="font-semibold">قبض‌ها</h2>
+        <FormDialog label="قبض مشاع" title="قبض مشاع" size="md">
+          <UtilityBillForm />
+        </FormDialog>
       <DataTable
+        id="landing-bills"
         rows={bills}
         rowKey={(row) => row.id}
         emptyTitle="قبضی نیست"
@@ -63,8 +69,14 @@ export default async function LandingCmsPage() {
           },
         ]}
       />
-      <h2 className="mt-8 mb-3 font-semibold">برنامه‌ها</h2>
+      </section>
+      <section className="mt-8 grid gap-3">
+        <h2 className="font-semibold">برنامه‌ها</h2>
+        <FormDialog label="برنامه آینده" title="برنامه آینده" size="md">
+          <FuturePlanForm />
+        </FormDialog>
       <DataTable
+        id="landing-plans"
         rows={plans}
         rowKey={(row) => row.id}
         emptyTitle="برنامه‌ای نیست"
@@ -79,6 +91,7 @@ export default async function LandingCmsPage() {
           },
         ]}
       />
+      </section>
     </>
   );
 }

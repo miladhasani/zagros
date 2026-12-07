@@ -1,9 +1,12 @@
 "use client";
 
 import { Button, DateSpan, Icon } from "@/components/atoms";
-import { faDigits, faMoney } from "@/lib/format";
+import { ColumnChooser, useColumnPreferences, useColumnVisibility } from "@/components/organisms/ColumnChooser";
+import { ColumnSearchRow, columnNodeText, filterByColumns, useColumnFilters } from "@/components/organisms/ColumnSearch";
+import { faDateTime, faDigits, faMoney } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { sanitizeUnitStatusColumns, type UnitStatusColumnKey } from "@/lib/unit-status-columns";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 
 export type UnitStatusRow = {
   id: string;
@@ -11,8 +14,11 @@ export type UnitStatusRow = {
   floor: number | null;
   area: string | null;
   residents: number;
-  owners: string;
-  tenants: string;
+  ownerFirst: string;
+  ownerLast: string;
+  tenantFirst: string;
+  tenantLast: string;
+  tenantCount: number;
   parking: number;
   storage: number;
   amenities: string;
@@ -24,8 +30,10 @@ export type UnitStatusRow = {
   chargeRes: number;
   payRes: number;
   remainingRes: number;
-  remaining: number;
-  lastPaidAt: string | null;
+  pastDueOps: number;
+  pastDueRes: number;
+  lastPaidOps: string | null;
+  lastPaidRes: string | null;
   electricity: string | null;
   gas: string | null;
   water: string | null;
@@ -33,7 +41,7 @@ export type UnitStatusRow = {
   postalCode: string | null;
 };
 
-type ColumnKey = keyof Omit<UnitStatusRow, "id">;
+type ColumnKey = UnitStatusColumnKey;
 
 type Column = {
   key: ColumnKey;
@@ -49,21 +57,25 @@ const COLUMNS: Column[] = [
   { key: "number", header: "واحد", locked: true, defaultVisible: true },
   { key: "floor", header: "طبقه", defaultVisible: false },
   { key: "area", header: "متراژ", numeric: true, defaultVisible: false },
-  { key: "owners", header: "مالک", defaultVisible: true },
-  { key: "tenants", header: "مستاجر", defaultVisible: true },
+  { key: "ownerFirst", header: "نام مالک", defaultVisible: false },
+  { key: "ownerLast", header: "نام خانوادگی مالک", defaultVisible: true },
+  { key: "tenantFirst", header: "نام مستاجر", defaultVisible: false },
+  { key: "tenantLast", header: "نام خانوادگی مستاجر", defaultVisible: true },
   { key: "residents", header: "نفرات ساکن", defaultVisible: true },
   { key: "parking", header: "پارکینگ", defaultVisible: false },
   { key: "storage", header: "انباری", defaultVisible: false },
   { key: "amenities", header: "امکانات اضافه", defaultVisible: false },
   { key: "phones", header: "تلفن", defaultVisible: false },
-  { key: "chargeOps", header: "شارژ صادرشده", numeric: true, money: true, defaultVisible: true },
+  { key: "pastDueOps", header: "بدهی پیشین شارژ", numeric: true, money: true, defaultVisible: true },
+  { key: "chargeOps", header: "شارژ صادر شده", numeric: true, money: true, defaultVisible: true },
   { key: "payOps", header: "واریزی شارژ", numeric: true, money: true, defaultVisible: true },
+  { key: "lastPaidOps", header: "آخرین واریز شارژ", defaultVisible: true },
   { key: "remainingOps", header: "مانده شارژ", numeric: true, money: true, defaultVisible: true },
-  { key: "chargeRes", header: "صندوق صادرشده", numeric: true, money: true, reserve: true, defaultVisible: false },
-  { key: "payRes", header: "واریزی صندوق", numeric: true, money: true, reserve: true, defaultVisible: false },
+  { key: "pastDueRes", header: "بدهی پیشین صندوق", numeric: true, money: true, reserve: true, defaultVisible: true },
+  { key: "chargeRes", header: "صندوق صادر شده", numeric: true, money: true, reserve: true, defaultVisible: true },
+  { key: "payRes", header: "واریزی صندوق", numeric: true, money: true, reserve: true, defaultVisible: true },
+  { key: "lastPaidRes", header: "آخرین واریز صندوق", reserve: true, defaultVisible: true },
   { key: "remainingRes", header: "مانده صندوق", numeric: true, money: true, reserve: true, defaultVisible: true },
-  { key: "remaining", header: "مانده کل", numeric: true, money: true, defaultVisible: true },
-  { key: "lastPaidAt", header: "آخرین واریز", defaultVisible: false },
   { key: "electricity", header: "شناسه برق", defaultVisible: false },
   { key: "gas", header: "شناسه گاز", defaultVisible: false },
   { key: "water", header: "شناسه آب", defaultVisible: false },
@@ -72,15 +84,11 @@ const COLUMNS: Column[] = [
   { key: "notes", header: "یادداشت", defaultVisible: false },
 ];
 
-const STORAGE_KEY = "zagros.unit-status.columns.v1";
-
-function defaultKeys(columns: Column[]) {
-  return columns.filter((column) => column.locked || column.defaultVisible).map((column) => column.key);
-}
+const LEGACY_STORAGE_KEY = "zagros.unit-status.columns.v1";
 
 function moneyTone(value: number) {
-  if (value > 0) return "text-danger";
-  if (value < 0) return "text-success";
+  if (value < 0) return "text-danger";
+  if (value > 0) return "text-success";
   return "text-ink-muted";
 }
 
@@ -101,78 +109,137 @@ export function UnitsStatusBoard({
     () => COLUMNS.filter((column) => canSeeReserve || !column.reserve),
     [canSeeReserve],
   );
-  const [visible, setVisible] = useState<ColumnKey[]>(() => defaultKeys(catalog));
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement>(null);
+  const columnMeta = useMemo(
+    () =>
+      catalog.map((column) => ({
+        key: column.key,
+        header: column.header,
+        locked: column.locked,
+        defaultHidden: !column.defaultVisible,
+      })),
+    [catalog],
+  );
+  const { map, setColumns } = useColumnPreferences();
+  const { visible, toggle, reset } = useColumnVisibility("unit-status", columnMeta);
+  const migrated = useRef(false);
 
   useEffect(() => {
+    if (migrated.current) return;
+    migrated.current = true;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const stored = JSON.parse(raw) as string[];
-      const allowed = new Set(catalog.map((column) => column.key));
-      const next = stored.filter((key): key is ColumnKey => allowed.has(key as ColumnKey));
-      if (!next.includes("number")) next.unshift("number");
-      if (next.length) setVisible(next);
+      const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      if (!map["unit-status"]?.length && raw) {
+        const next = sanitizeUnitStatusColumns(JSON.parse(raw) as unknown, canSeeReserve);
+        if (next) setColumns("unit-status", next);
+      }
     } catch {
-      /* keep defaults */
+      /* ignore unreadable browser settings */
     }
-  }, [catalog]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(visible));
-  }, [visible]);
-
-  useEffect(() => {
-    if (!pickerOpen) return;
-    function onPointerDown(event: PointerEvent) {
-      if (!pickerRef.current?.contains(event.target as Node)) setPickerOpen(false);
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [pickerOpen]);
+  }, [canSeeReserve, map, setColumns]);
 
   const active = catalog.filter((column) => visible.includes(column.key));
-
-  function toggle(key: ColumnKey) {
-    const column = catalog.find((item) => item.key === key);
-    if (!column || column.locked) return;
-    setVisible((current) =>
-      current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
-    );
-  }
+  const tenantCountKey = active.some((column) => column.key === "tenantLast") ? "tenantLast" : "tenantFirst";
 
   const totals = rows.reduce(
     (sum, row) => ({
+      residents: sum.residents + row.residents,
+      tenants: sum.tenants + row.tenantCount,
       chargeOps: sum.chargeOps + row.chargeOps,
       payOps: sum.payOps + row.payOps,
       remainingOps: sum.remainingOps + row.remainingOps,
       chargeRes: sum.chargeRes + row.chargeRes,
       payRes: sum.payRes + row.payRes,
       remainingRes: sum.remainingRes + row.remainingRes,
-      remaining: sum.remaining + row.remaining,
+      pastDueOps: sum.pastDueOps + row.pastDueOps,
+      pastDueRes: sum.pastDueRes + row.pastDueRes,
     }),
     {
+      residents: 0,
+      tenants: 0,
       chargeOps: 0,
       payOps: 0,
       remainingOps: 0,
       chargeRes: 0,
       payRes: 0,
       remainingRes: 0,
-      remaining: 0,
+      pastDueOps: 0,
+      pastDueRes: 0,
     },
   );
 
   const vacant = rows.filter((row) => row.residents === 0).length;
 
+  const owedOps = rows.reduce((sum, row) => sum + owed(row.remainingOps), 0);
+  const owedRes = rows.reduce((sum, row) => sum + owed(row.remainingRes), 0);
+  const { queries, setQuery } = useColumnFilters();
+  const tableRows = useMemo(
+    () =>
+      filterByColumns(rows, active, queries, (row, column) => {
+        const source = active.find((item) => item.key === column.key);
+        return source ? columnNodeText(cell(row, source, currency)) : "";
+      }),
+    [rows, active, queries, currency],
+  );
+  const tableTotals = tableRows.reduce(
+    (sum, row) => ({
+      residents: sum.residents + row.residents,
+      tenants: sum.tenants + row.tenantCount,
+      chargeOps: sum.chargeOps + row.chargeOps,
+      payOps: sum.payOps + row.payOps,
+      remainingOps: sum.remainingOps + row.remainingOps,
+      chargeRes: sum.chargeRes + row.chargeRes,
+      payRes: sum.payRes + row.payRes,
+      remainingRes: sum.remainingRes + row.remainingRes,
+      pastDueOps: sum.pastDueOps + row.pastDueOps,
+      pastDueRes: sum.pastDueRes + row.pastDueRes,
+    }),
+    {
+      residents: 0,
+      tenants: 0,
+      chargeOps: 0,
+      payOps: 0,
+      remainingOps: 0,
+      chargeRes: 0,
+      payRes: 0,
+      remainingRes: 0,
+      pastDueOps: 0,
+      pastDueRes: 0,
+    },
+  );
+  const tableLatest = {
+    lastPaidOps: latestIso(tableRows.map((row) => row.lastPaidOps)),
+    lastPaidRes: latestIso(tableRows.map((row) => row.lastPaidRes)),
+  };
+
   return (
     <div className="unit-status-grid">
-      <div className="mb-4 hidden print:!block" aria-hidden>
-        <h1 className="text-xl font-bold">{buildingName} — وضعیت واحدها</h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          تاریخ تهیه: <DateSpan value={printedAt} /> — تعداد واحد: {faDigits(rows.length)}
-        </p>
+      <div className="debt-detail-banner hidden" aria-hidden>
+        <header className="debt-sheet-head">
+          <h1>
+            {faDigits(buildingName)}
+            <span className="debt-title-sep">—</span>
+            وضعیت واحدها
+          </h1>
+          <p className="debt-meta">
+            <span>زمان تهیه</span>
+            <strong data-print-stamp>{faDateTime(printedAt)}</strong>
+            <span>
+              {faDigits(rows.length)} واحد — مبالغ به {currency}
+            </span>
+          </p>
+        </header>
       </div>
+      <DebtSimpleSheet
+        rows={rows}
+        currency={currency}
+        buildingName={buildingName}
+        printedAt={printedAt}
+        canSeeReserve={canSeeReserve}
+        owedOps={owedOps}
+        owedRes={owedRes}
+        residents={totals.residents}
+      />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div className="flex flex-wrap gap-2 text-sm text-ink-muted">
@@ -185,60 +252,57 @@ export function UnitsStatusBoard({
           <span
             className={cn(
               "rounded-full bg-surface px-3 py-1.5 ring-1 ring-border",
-              moneyTone(totals.remaining),
+              moneyTone(totals.pastDueOps),
             )}
           >
-            مانده کل {faMoney(totals.remaining, currency)}
+            بدهی پیشین شارژ {faMoney(totals.pastDueOps, currency)}
           </span>
+          <span
+            className={cn(
+              "rounded-full bg-surface px-3 py-1.5 ring-1 ring-border",
+              moneyTone(totals.remainingOps),
+            )}
+          >
+            مانده شارژ {faMoney(totals.remainingOps, currency)}
+          </span>
+          {canSeeReserve ? (
+            <span
+              className={cn(
+                "rounded-full bg-surface px-3 py-1.5 ring-1 ring-border",
+                moneyTone(totals.pastDueRes),
+              )}
+            >
+              بدهی پیشین صندوق {faMoney(totals.pastDueRes, currency)}
+            </span>
+          ) : null}
+          {canSeeReserve ? (
+            <span
+              className={cn(
+                "rounded-full bg-surface px-3 py-1.5 ring-1 ring-border",
+                moneyTone(totals.remainingRes),
+              )}
+            >
+              مانده صندوق مالکین {faMoney(totals.remainingRes, currency)}
+            </span>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
-          <div ref={pickerRef} className="relative">
-            <Button variant="outline" onClick={() => setPickerOpen((value) => !value)}>
-              <Icon name="columns" className="size-4" />
-              ستون‌ها
-            </Button>
-            {pickerOpen ? (
-              <div className="absolute top-full left-0 z-40 mt-1 w-64 rounded-[var(--radius-lg)] border border-border bg-surface p-3 shadow-md">
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="text-sm font-medium">نمایش ستون</p>
-                  <button
-                    type="button"
-                    className="text-xs text-accent hover:underline"
-                    onClick={() => setVisible(defaultKeys(catalog))}
-                  >
-                    پیش‌فرض
-                  </button>
-                </div>
-                <ul className="grid max-h-80 gap-1 overflow-auto">
-                  {catalog.map((column) => (
-                    <li key={column.key}>
-                      <label className="flex min-h-9 cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-1 text-sm hover:bg-surface-muted">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-[var(--accent)]"
-                          checked={visible.includes(column.key)}
-                          disabled={column.locked}
-                          onChange={() => toggle(column.key)}
-                        />
-                        {column.header}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-          <Button variant="secondary" onClick={() => window.print()}>
+          <ColumnChooser columns={columnMeta} visible={visible} onToggle={toggle} onReset={reset} />
+          <Button variant="secondary" onClick={() => printDebts("simple")}>
             <Icon name="printer" className="size-4" />
-            چاپ / PDF
+            چاپ خلاصه
+          </Button>
+          <Button variant="secondary" onClick={() => printDebts("detailed")}>
+            <Icon name="printer" className="size-4" />
+            چاپ جزئیات
           </Button>
         </div>
       </div>
 
       {rows.length ? (
-        <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface shadow-sm print:rounded-none print:border-border print:shadow-none">
+        <div className="debt-screen-table overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface shadow-sm print:rounded-none print:border-border print:shadow-none">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-max border-collapse text-sm">
+            <table className="content-grid border-collapse text-sm">
               <thead className="bg-surface-muted text-ink-muted">
                 <tr>
                   {active.map((column, index) => (
@@ -254,9 +318,27 @@ export function UnitsStatusBoard({
                     </th>
                   ))}
                 </tr>
+                <ColumnSearchRow
+                  columns={active}
+                  queries={queries}
+                  onChange={setQuery}
+                  cellClassName={(_, index) =>
+                    index === 0 ? "sticky right-0 z-10 bg-surface-muted" : undefined
+                  }
+                />
               </thead>
-              <tbody>
-                {rows.map((row) => (
+              {tableRows.length ? null : (
+                <tbody>
+                  <tr>
+                    <td colSpan={active.length} className="px-3 py-8 text-center text-ink-muted">
+                      موردی با این جستجو پیدا نشد.
+                    </td>
+                  </tr>
+                </tbody>
+              )}
+              {[tableRows.slice(0, 28), tableRows.slice(28)].filter((group) => group.length).map((group, groupIndex) => (
+              <tbody key={groupIndex} className={groupIndex > 0 ? "debt-detail-next" : undefined}>
+                {group.map((row) => (
                   <tr key={row.id} className="border-t border-border hover:bg-surface-muted/70">
                     {active.map((column, index) => (
                       <td
@@ -273,6 +355,7 @@ export function UnitsStatusBoard({
                   </tr>
                 ))}
               </tbody>
+              ))}
               <tfoot>
                 <tr className="border-t-2 border-border-strong bg-surface-muted font-medium">
                   {active.map((column, index) => (
@@ -286,9 +369,19 @@ export function UnitsStatusBoard({
                     >
                       {index === 0
                         ? "جمع"
-                        : column.money
-                          ? moneyCell(totals[column.key as keyof typeof totals], currency, column.key.startsWith("remaining"))
-                          : ""}
+                        : column.key === "residents"
+                          ? faDigits(tableTotals.residents)
+                          : column.key === tenantCountKey
+                            ? faDigits(tableTotals.tenants)
+                            : column.key === "lastPaidOps" || column.key === "lastPaidRes"
+                              ? <DateSpan value={tableLatest[column.key]} />
+                            : column.money
+                              ? moneyCell(
+                                  tableTotals[column.key as keyof typeof tableTotals],
+                                  currency,
+                                  isCarriedBalance(column.key),
+                                )
+                              : ""}
                     </td>
                   ))}
                 </tr>
@@ -305,13 +398,138 @@ export function UnitsStatusBoard({
   );
 }
 
+function DebtSimpleSheet({
+  rows,
+  currency,
+  buildingName,
+  printedAt,
+  canSeeReserve,
+  owedOps,
+  owedRes,
+  residents,
+}: {
+  rows: UnitStatusRow[];
+  currency: string;
+  buildingName: string;
+  printedAt: string;
+  canSeeReserve: boolean;
+  owedOps: number;
+  owedRes: number;
+  residents: number;
+}) {
+  const midpoint = Math.ceil(rows.length / 2);
+  const parts = [rows.slice(0, midpoint), rows.slice(midpoint)];
+
+  return (
+    <section className="debt-simple-sheet hidden">
+      <header className="debt-sheet-head">
+        <h1>
+          {faDigits(buildingName)}
+          <span className="debt-title-sep">—</span>
+          مانده بدهی واحدها
+        </h1>
+        <p className="debt-meta">
+          <span>زمان تهیه</span>
+          <strong data-print-stamp>{faDateTime(printedAt)}</strong>
+          <span>مبالغ به {currency}</span>
+        </p>
+      </header>
+      <div className="debt-simple-pair">
+        {parts.map((part, index) => (
+          <Fragment key={part[0]?.id ?? "empty"}>
+          {index > 0 ? <div className="debt-simple-rule" aria-hidden /> : null}
+          <table>
+            <colgroup>
+              <col className="debt-col-unit" />
+              <col />
+              <col />
+              <col className="debt-col-residents" />
+              <col className="debt-col-money" />
+              {canSeeReserve ? <col className="debt-col-money" /> : null}
+            </colgroup>
+            <thead>
+              <tr>
+                <th>واحد</th>
+                <th>نام خانوادگی مالک</th>
+                <th>نام خانوادگی مستاجر</th>
+                <th className="debt-residents">
+                  <span>نفرات ساکن</span>
+                </th>
+                <th className="debt-num">مانده بدهی شارژ</th>
+                {canSeeReserve ? <th className="debt-num">مانده بدهی مالکین</th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {part.map((row) => (
+                <tr key={row.id}>
+                  <td className="debt-unit">{faDigits(row.number)}</td>
+                  <td className={row.ownerLast ? undefined : "debt-empty"}>{row.ownerLast || "—"}</td>
+                  <td className={row.tenantLast ? undefined : "debt-empty"}>{row.tenantLast || "—"}</td>
+                  <td className="debt-residents">{row.residents === 0 ? "۰" : faDigits(row.residents)}</td>
+                  <td className={owed(row.remainingOps) === 0 ? "debt-num debt-zero" : "debt-num debt-due"}>
+                    {sheetAmount(owed(row.remainingOps))}
+                  </td>
+                  {canSeeReserve ? (
+                    <td className={owed(row.remainingRes) === 0 ? "debt-num debt-zero" : "debt-num debt-due"}>
+                      {sheetAmount(owed(row.remainingRes))}
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </Fragment>
+        ))}
+      </div>
+      <footer className="debt-sheet-foot">
+        <div>
+          <span>جمع نفرات</span>
+          <strong>{faDigits(residents)}</strong>
+        </div>
+        <div>
+          <span>جمع بدهی شارژ</span>
+          <strong>{sheetAmount(owedOps)}</strong>
+        </div>
+        {canSeeReserve ? (
+          <div>
+            <span>جمع بدهی صندوق</span>
+            <strong>{sheetAmount(owedRes)}</strong>
+          </div>
+        ) : null}
+      </footer>
+    </section>
+  );
+}
+
+function printDebts(mode: "simple" | "detailed") {
+  const stamp = faDateTime(new Date().toISOString());
+  document.querySelectorAll<HTMLElement>("[data-print-stamp]").forEach((node) => {
+    node.textContent = stamp;
+  });
+  document.documentElement.dataset.debtPrint = mode;
+  const cleanup = () => {
+    delete document.documentElement.dataset.debtPrint;
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
+  window.print();
+}
+
+function owed(value: number) {
+  return Math.min(0, value);
+}
+
+function sheetAmount(value: number) {
+  return faMoney(value, "").trim();
+}
+
 function cell(row: UnitStatusRow, column: Column, currency: string) {
   const value = row[column.key];
   if (column.key === "residents") {
     return row.residents === 0 ? "خالی" : faDigits(row.residents);
   }
-  if (column.key === "lastPaidAt") {
-    return <DateSpan value={row.lastPaidAt} />;
+  if (column.key === "lastPaidOps" || column.key === "lastPaidRes") {
+    return <DateSpan value={row[column.key]} />;
   }
   if (column.key === "floor") {
     return row.floor == null ? "—" : faDigits(row.floor);
@@ -323,12 +541,29 @@ function cell(row: UnitStatusRow, column: Column, currency: string) {
     return faDigits(Number(value));
   }
   if (column.money && typeof value === "number") {
-    return moneyCell(value, currency, column.key.startsWith("remaining"));
+    return moneyCell(value, currency, isCarriedBalance(column.key));
   }
   if (value == null || value === "") return "—";
-  return String(value);
+  return faDigits(String(value));
+}
+
+function latestIso(values: (string | null)[]) {
+  return values.reduce<string | null>((latest, value) => {
+    if (!value) return latest;
+    if (!latest || value > latest) return value;
+    return latest;
+  }, null);
+}
+
+function isCarriedBalance(key: string) {
+  return key.startsWith("remaining") || key.startsWith("pastDue");
 }
 
 function moneyCell(value: number, currency: string, tint: boolean) {
-  return <span className={cn("tabular-nums", tint && moneyTone(value))}>{faMoney(value, currency)}</span>;
+  return (
+    <span className={cn("tabular-nums", tint && moneyTone(value))}>
+      {sheetAmount(value)}
+      <span className="debt-currency"> {currency}</span>
+    </span>
+  );
 }

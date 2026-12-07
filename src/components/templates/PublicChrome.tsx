@@ -1,4 +1,5 @@
 import { Container } from "@/components/atoms";
+import { faDigits } from "@/lib/format";
 import { FadeIn } from "@/motion";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -17,7 +18,7 @@ export function PublicHeader({
           <span className="flex size-9 items-center justify-center rounded-2xl bg-accent text-sm text-white">
             س
           </span>
-          <span className="truncate">{buildingName}</span>
+          <span className="truncate">{faDigits(buildingName)}</span>
         </Link>
         <Link
           href={loggedIn ? "/panel" : "/login"}
@@ -34,7 +35,7 @@ export function PublicFooter({ buildingName }: { buildingName: string }) {
   return (
     <footer className="mt-auto border-t border-border bg-surface">
       <Container variant="landing" className="py-6 text-center text-sm text-ink-faint">
-        سامانه مدیریت {buildingName}
+        سامانه مدیریت {faDigits(buildingName)}
       </Container>
     </footer>
   );

@@ -1,42 +1,50 @@
 "use server";
 
+import { hash } from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { UnitRole } from "@prisma/client";
-import { z } from "zod";
 import { writeAudit } from "@/lib/audit";
+import { randomPassword } from "@/lib/files";
+import { faDigits } from "@/lib/format";
+import { normalizeIranianMobile } from "@/lib/phone";
 import { prisma } from "@/lib/prisma";
-import { toLatinDigits, normalizeLandline } from "@/lib/phone";
 import { requireAdmin } from "@/lib/session";
+import { normalizeUnitInput, type NormalizedUnit } from "@/lib/unit-input";
+import { parseUnitsCsv, splitList } from "@/lib/units-csv";
+import { syncRoles } from "@/lib/occupancy";
+import { displayName, isValidNationalId, userPhones } from "@/lib/user";
 
-function emptyToNull(value: string | undefined) {
-  const trimmed = value?.trim() ?? "";
-  return trimmed.length ? trimmed : null;
+const MAX_CSV_BYTES = 1_000_000;
+
+function revalidateUnits() {
+  revalidatePath("/panel/settings/units");
+  revalidatePath("/panel/unit/info");
+  revalidatePath("/panel/settings/users");
+  revalidatePath("/panel/debts");
 }
 
-function latinNumeric(value: string | undefined) {
-  return toLatinDigits(value ?? "").trim().replace(/[^\d.-]/g, "");
-}
+async function saveUnit(input: {
+  id?: string;
+  data: NormalizedUnit;
+  ownerIds: string[];
+  tenantIds: string[];
+}) {
+  const unit = input.id
+    ? await prisma.unit.update({ where: { id: input.id }, data: input.data })
+    : await prisma.unit.create({ data: input.data });
 
-const unitSchema = z.object({
-  number: z.string().min(1, "شماره واحد الزامی است"),
-  floor: z.string().optional(),
-  areaM2: z.string().optional(),
-  parkingCount: z.string().optional(),
-  storageCount: z.string().optional(),
-  electricityBillId: z.string().optional(),
-  gasBillId: z.string().optional(),
-  waterBillId: z.string().optional(),
-  propertyId: z.string().optional(),
-  postalCode: z.string().optional(),
-  residentCount: z.string().optional(),
-  notes: z.string().optional(),
-});
+  await syncRoles({ unitId: unit.id }, [
+    ...input.ownerIds.map((userId) => ({ userId, unitId: unit.id, role: UnitRole.OWNER })),
+    ...input.tenantIds.map((userId) => ({ userId, unitId: unit.id, role: UnitRole.TENANT })),
+  ]);
+  return unit;
+}
 
 export async function upsertUnitAction(_: unknown, formData: FormData) {
   const actor = await requireAdmin();
   const id = String(formData.get("id") ?? "");
-  const parsed = unitSchema.safeParse({
-    number: String(formData.get("number") ?? "").trim(),
+  const normalized = normalizeUnitInput({
+    number: String(formData.get("number") ?? ""),
     floor: String(formData.get("floor") ?? ""),
     areaM2: String(formData.get("areaM2") ?? ""),
     parkingCount: String(formData.get("parkingCount") ?? ""),
@@ -48,70 +56,18 @@ export async function upsertUnitAction(_: unknown, formData: FormData) {
     postalCode: String(formData.get("postalCode") ?? ""),
     residentCount: String(formData.get("residentCount") ?? "0"),
     notes: String(formData.get("notes") ?? ""),
+    phoneLines: formData.getAll("phoneLine").map(String),
   });
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "داده نامعتبر" };
+  if ("error" in normalized) return { error: normalized.error };
 
-  const postalCode = emptyToNull(
-    toLatinDigits(parsed.data.postalCode ?? "").replace(/\D/g, ""),
-  );
-  if (postalCode && !/^\d{10}$/.test(postalCode)) {
-    return { error: "کد پستی باید ۱۰ رقم باشد" };
-  }
-
-  const rawPhoneLines = formData.getAll("phoneLine").map((value) => String(value).trim()).filter(Boolean);
-  if (rawPhoneLines.some((value) => !normalizeLandline(value))) {
-    return { error: "شماره تلفن ثابت باید ۸ رقم باشد، بدون کد شهر" };
-  }
-  const phoneLines = [...new Set(rawPhoneLines.map(normalizeLandline))];
   const ownerIds = [...new Set(formData.getAll("ownerUser").map(String).filter(Boolean))];
   const tenantIds = [...new Set(formData.getAll("tenantUser").map(String).filter(Boolean))];
-
-  const floorRaw = latinNumeric(parsed.data.floor);
-  const parkingRaw = latinNumeric(parsed.data.parkingCount);
-  const storageRaw = latinNumeric(parsed.data.storageCount);
-  const areaRaw = latinNumeric(parsed.data.areaM2);
-  const residentRaw = latinNumeric(parsed.data.residentCount);
-  const floor = floorRaw ? Number(floorRaw) : null;
-  const parkingCount = parkingRaw ? Number(parkingRaw) : 0;
-  const storageCount = storageRaw ? Number(storageRaw) : 0;
-  const residentCount = residentRaw ? Number(residentRaw) : 0;
-  if (floor !== null && Number.isNaN(floor)) return { error: "طبقه نامعتبر است" };
-  if (Number.isNaN(parkingCount) || Number.isNaN(storageCount)) {
-    return { error: "تعداد پارکینگ یا انباری نامعتبر است" };
-  }
-  if (Number.isNaN(residentCount) || residentCount < 0 || residentCount > 10) {
-    return { error: "تعداد نفرات ساکن باید بین ۰ تا ۱۰ باشد" };
-  }
-  if (areaRaw && Number.isNaN(Number(areaRaw))) return { error: "متراژ نامعتبر است" };
-
-  const data = {
-    number: toLatinDigits(parsed.data.number).trim(),
-    floor,
-    areaM2: areaRaw || null,
-    parkingCount,
-    storageCount,
-    electricityBillId: emptyToNull(toLatinDigits(parsed.data.electricityBillId ?? "")),
-    gasBillId: emptyToNull(toLatinDigits(parsed.data.gasBillId ?? "")),
-    waterBillId: emptyToNull(toLatinDigits(parsed.data.waterBillId ?? "")),
-    phoneLines,
-    propertyId: emptyToNull(toLatinDigits(parsed.data.propertyId ?? "")),
-    postalCode,
-    residentCount,
-    notes: emptyToNull(parsed.data.notes),
-  };
-
-  const unit = id
-    ? await prisma.unit.update({ where: { id }, data })
-    : await prisma.unit.create({ data });
-
-  await prisma.userUnitRole.deleteMany({ where: { unitId: unit.id } });
-  const roleRows = [
-    ...ownerIds.map((userId) => ({ userId, unitId: unit.id, role: UnitRole.OWNER })),
-    ...tenantIds.map((userId) => ({ userId, unitId: unit.id, role: UnitRole.TENANT })),
-  ];
-  if (roleRows.length) {
-    await prisma.userUnitRole.createMany({ data: roleRows });
-  }
+  const unit = await saveUnit({
+    id: id || undefined,
+    data: normalized.data,
+    ownerIds,
+    tenantIds,
+  });
 
   await writeAudit({
     actorId: actor.id,
@@ -120,9 +76,7 @@ export async function upsertUnitAction(_: unknown, formData: FormData) {
     entityId: unit.id,
     after: { number: unit.number, ownerIds, tenantIds },
   });
-  revalidatePath("/panel/settings/units");
-  revalidatePath("/panel/unit/info");
-  revalidatePath("/panel/settings/users");
+  revalidateUnits();
   return { ok: true, id: unit.id };
 }
 
@@ -130,6 +84,296 @@ export async function deleteUnitAction(id: string) {
   const actor = await requireAdmin();
   await prisma.unit.delete({ where: { id } });
   await writeAudit({ actorId: actor.id, action: "delete", entity: "Unit", entityId: id });
-  revalidatePath("/panel/settings/units");
-  revalidatePath("/panel/unit/info");
+  revalidateUnits();
+}
+
+type PhoneHit = { id: string; isActive: boolean } | { conflict: true };
+
+function indexPhones(
+  users: { id: string; phone: string; phones: string[]; isActive: boolean }[],
+) {
+  const index = new Map<string, PhoneHit>();
+  for (const user of users) {
+    for (const raw of userPhones(user)) {
+      const phone = normalizeIranianMobile(raw);
+      if (!phone) continue;
+      const current = index.get(phone);
+      if (current && ("conflict" in current || current.id !== user.id)) {
+        index.set(phone, { conflict: true });
+      } else if (!current) {
+        index.set(phone, { id: user.id, isActive: user.isActive });
+      }
+    }
+  }
+  return index;
+}
+
+type PersonDraft = {
+  phone: string;
+  firstName: string;
+  lastName: string;
+  nationalId: string | null;
+};
+
+function nationalIdsFromNotes(notes: string, role: "مالک" | "مستاجر") {
+  const match = notes.match(new RegExp(`کد ملی ${role}:\\s*(\\d+(?:\\|\\d+)*)`));
+  if (!match) return [];
+  return match[1].split("|");
+}
+
+function paired(phones: string[], values: string[]) {
+  if (values.length === phones.length) return values;
+  return phones.map(() => "");
+}
+
+function peopleFromRow(
+  rawPhones: string,
+  rawFirst: string,
+  rawLast: string,
+  rawNationalIds: string,
+  notes: string,
+  role: "مالک" | "مستاجر",
+): { people: PersonDraft[] } | { error: string } {
+  const phones: string[] = [];
+  for (const token of splitList(rawPhones)) {
+    const phone = normalizeIranianMobile(token);
+    if (!phone) return { error: `${role} «${token}» شماره موبایل معتبر نیست` };
+    if (!phones.includes(phone)) phones.push(phone);
+  }
+  const nationalIds = splitList(rawNationalIds).length
+    ? splitList(rawNationalIds)
+    : nationalIdsFromNotes(notes, role);
+  const firstNames = paired(phones, splitList(rawFirst));
+  const lastNames = paired(phones, splitList(rawLast));
+  const ids = paired(phones, nationalIds);
+  return {
+    people: phones.map((phone, index) => {
+      const firstName = firstNames[index]?.trim() ?? "";
+      const lastName = lastNames[index]?.trim() ?? "";
+      const nationalId = (ids[index] ?? "").replace(/\D/g, "");
+      if (!firstName && !lastName) {
+        return { phone, firstName: role, lastName: phone, nationalId: nationalId || null };
+      }
+      return { phone, firstName, lastName, nationalId: nationalId || null };
+    }),
+  };
+}
+
+function rememberPerson(drafts: Map<string, PersonDraft>, person: PersonDraft) {
+  const current = drafts.get(person.phone);
+  if (!current) {
+    drafts.set(person.phone, { ...person });
+    return;
+  }
+  const placeholder = current.lastName === current.phone;
+  const incomingPlaceholder =
+    person.lastName === person.phone && (person.firstName === "مالک" || person.firstName === "مستاجر");
+  if (placeholder && !incomingPlaceholder) {
+    current.firstName = person.firstName;
+    current.lastName = person.lastName;
+  }
+  if (!current.nationalId && person.nationalId) current.nationalId = person.nationalId;
+}
+
+export async function importUnitsAction(_: unknown, formData: FormData) {
+  const actor = await requireAdmin();
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "فایل را انتخاب کنید" };
+  if (!file.name.toLowerCase().endsWith(".csv")) return { error: "فقط فایل CSV پذیرفته می‌شود" };
+  if (file.size > MAX_CSV_BYTES) return { error: "حجم فایل باید کمتر از ۱ مگابایت باشد" };
+
+  const parsed = parseUnitsCsv(await file.text());
+  if ("error" in parsed) return { error: parsed.error };
+
+  const users = await prisma.user.findMany({
+    select: { id: true, phone: true, phones: true, isActive: true, nationalId: true },
+  });
+  const phones = indexPhones(users);
+  const takenNationalIds = new Set(
+    users.map((user) => user.nationalId).filter((id): id is string => Boolean(id)),
+  );
+  const errors: string[] = [];
+  const ready: { data: NormalizedUnit; ownerPhones: string[]; tenantPhones: string[] }[] = [];
+  const drafts = new Map<string, PersonDraft>();
+  const seen = new Set<string>();
+
+  for (const row of parsed.rows) {
+    const prefix = `ردیف ${faDigits(row.line)}`;
+    const normalized = normalizeUnitInput({
+      number: row.number,
+      floor: row.floor,
+      areaM2: row.areaM2,
+      parkingCount: row.parkingCount,
+      storageCount: row.storageCount,
+      electricityBillId: row.electricityBillId,
+      gasBillId: row.gasBillId,
+      waterBillId: row.waterBillId,
+      propertyId: row.propertyId,
+      postalCode: row.postalCode,
+      residentCount: row.residentCount,
+      notes: row.notes,
+      phoneLines: splitList(row.phoneLines),
+    });
+    if ("error" in normalized) {
+      errors.push(`${prefix}: ${normalized.error}`);
+      continue;
+    }
+    if (seen.has(normalized.data.number)) {
+      errors.push(`${prefix}: شماره واحد تکراری است`);
+      continue;
+    }
+
+    const owners = peopleFromRow(
+      row.owners,
+      row.ownerNames,
+      row.ownerLastNames,
+      row.ownerNationalIds,
+      row.notes,
+      "مالک",
+    );
+    if ("error" in owners) {
+      errors.push(`${prefix}: ${owners.error}`);
+      continue;
+    }
+    const tenants = peopleFromRow(
+      row.tenants,
+      row.tenantNames,
+      row.tenantLastNames,
+      row.tenantNationalIds,
+      row.notes,
+      "مستاجر",
+    );
+    if ("error" in tenants) {
+      errors.push(`${prefix}: ${tenants.error}`);
+      continue;
+    }
+    const blocked = [...owners.people, ...tenants.people]
+      .map((person) => accountProblem(person.phone, phones))
+      .find((problem) => problem);
+    if (blocked) {
+      errors.push(`${prefix}: ${blocked}`);
+      continue;
+    }
+
+    seen.add(normalized.data.number);
+    for (const person of [...owners.people, ...tenants.people]) {
+      if (!phones.has(person.phone)) rememberPerson(drafts, person);
+    }
+    ready.push({
+      data: normalized.data,
+      ownerPhones: owners.people.map((person) => person.phone),
+      tenantPhones: tenants.people.map((person) => person.phone),
+    });
+  }
+
+  if (!ready.length) {
+    return { error: "هیچ واحدی وارد نشد", errors: errors.slice(0, 50) };
+  }
+
+  const pendingUsers: (PersonDraft & { password: string; passwordHash: string })[] = [];
+  for (const draft of drafts.values()) {
+    const nationalId =
+      draft.nationalId && isValidNationalId(draft.nationalId) && !takenNationalIds.has(draft.nationalId)
+        ? draft.nationalId
+        : null;
+    if (nationalId) takenNationalIds.add(nationalId);
+    pendingUsers.push({
+      ...draft,
+      nationalId,
+      password: randomPassword(),
+      passwordHash: "",
+    });
+  }
+  await Promise.all(
+    pendingUsers.map(async (draft) => {
+      draft.passwordHash = await hash(draft.password, 10);
+    }),
+  );
+
+  const existing = await prisma.unit.findMany({ select: { id: true, number: true } });
+  const byNumber = new Map(existing.map((unit) => [unit.number, unit.id]));
+  const idByPhone = new Map<string, string>();
+  for (const [phone, hit] of phones) {
+    if (!("conflict" in hit) && hit.isActive) idByPhone.set(phone, hit.id);
+  }
+
+  let created = 0;
+  let updated = 0;
+  try {
+    const counts = await prisma.$transaction(
+      async (tx) => {
+        for (const draft of pendingUsers) {
+          const user = await tx.user.create({
+            data: {
+              firstName: draft.firstName,
+              lastName: draft.lastName,
+              phone: draft.phone,
+              phones: [draft.phone],
+              nationalId: draft.nationalId,
+              mustSetPassword: true,
+              passwordHash: draft.passwordHash,
+            },
+          });
+          idByPhone.set(draft.phone, user.id);
+        }
+
+        let createdCount = 0;
+        let updatedCount = 0;
+        for (const row of ready) {
+          const id = byNumber.get(row.data.number);
+          const unit = id
+            ? await tx.unit.update({ where: { id }, data: row.data })
+            : await tx.unit.create({ data: row.data });
+          await tx.userUnitRole.deleteMany({ where: { unitId: unit.id } });
+          const ownerIds = row.ownerPhones.map((phone) => idByPhone.get(phone));
+          const tenantIds = row.tenantPhones.map((phone) => idByPhone.get(phone));
+          if (ownerIds.some((id) => !id) || tenantIds.some((id) => !id)) {
+            throw new Error("user missing");
+          }
+          const roleRows = [
+            ...ownerIds.map((userId) => ({ userId: userId as string, unitId: unit.id, role: UnitRole.OWNER })),
+            ...tenantIds.map((userId) => ({ userId: userId as string, unitId: unit.id, role: UnitRole.TENANT })),
+          ];
+          if (roleRows.length) await tx.userUnitRole.createMany({ data: roleRows });
+          if (id) updatedCount += 1;
+          else createdCount += 1;
+        }
+        return { created: createdCount, updated: updatedCount };
+      },
+      { timeout: 30_000 },
+    );
+    created = counts.created;
+    updated = counts.updated;
+  } catch {
+    return { error: "ذخیره واحدها انجام نشد. دوباره تلاش کنید." };
+  }
+
+  const createdUsers = pendingUsers.map((draft) => ({
+    name: displayName({ firstName: draft.firstName, lastName: draft.lastName }),
+    phone: draft.phone,
+    password: draft.password,
+  }));
+
+  await writeAudit({
+    actorId: actor.id,
+    action: "import",
+    entity: "Unit",
+    after: { created, updated, usersCreated: createdUsers.length, failed: errors.length },
+  });
+  revalidateUnits();
+  return {
+    ok: true as const,
+    created,
+    updated,
+    createdUsers,
+    errors: errors.slice(0, 50),
+  };
+}
+
+function accountProblem(phone: string, index: Map<string, PhoneHit>) {
+  const hit = index.get(phone);
+  if (!hit) return null;
+  if ("conflict" in hit) return `شماره ${phone} به چند کاربر تعلق دارد`;
+  if (!hit.isActive) return `کاربر ${phone} غیرفعال است`;
+  return null;
 }

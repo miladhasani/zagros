@@ -20,6 +20,7 @@ export default async function LogsPage() {
         description="ثبت تغییرات کاربران برای شفافیت مدیریت ساختمان."
       />
       <DataTable
+        id="audit-logs"
         rows={logs}
         rowKey={(row) => row.id}
         emptyTitle="هنوز تغییری ثبت نشده"

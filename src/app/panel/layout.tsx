@@ -1,6 +1,8 @@
 import { PanelShell } from "@/components/templates/PanelLayout";
 import { Card } from "@/components/atoms";
+import { ColumnPreferencesProvider } from "@/components/organisms/ColumnChooser";
 import { getAccess } from "@/lib/access";
+import { columnMapFromPreferences } from "@/lib/column-preferences";
 import { filterMenu, MENU } from "@/lib/menu";
 import { getBuilding, getSessionUser } from "@/lib/session";
 import { displayName } from "@/lib/user";
@@ -32,7 +34,9 @@ export default async function PanelRootLayout({ children }: { children: ReactNod
       buildingName={building?.name ?? "ساختمان"}
       userName={displayName(user)}
     >
-      {children}
+      <ColumnPreferencesProvider initial={columnMapFromPreferences(user.preferences)}>
+        {children}
+      </ColumnPreferencesProvider>
     </PanelShell>
   );
 }

@@ -49,10 +49,43 @@ body {
   color: var(--accent-ink);
 }
 
+@page debt-simple {
+  size: A4 portrait;
+  margin: 10mm 9mm;
+}
+
+@page debt-detail {
+  size: A4 landscape;
+  margin: 9mm 8mm;
+}
+
+@page unit-report {
+  size: A4 portrait;
+  margin: 11mm 10mm;
+}
+
+@page expense-operating {
+  size: A4 portrait;
+  margin: 12mm 11mm;
+}
+
+@page expense-reserve {
+  size: A4 portrait;
+  margin: 12mm 11mm;
+}
+
 @media print {
   @page {
     size: A4 landscape;
     margin: 10mm;
+  }
+
+  html[data-debt-print="simple"] body {
+    page: debt-simple;
+  }
+
+  html[data-debt-print="detailed"] body {
+    page: debt-detail;
   }
 
   html,
@@ -60,10 +93,323 @@ body {
     background: white !important;
   }
 
-  .unit-status-grid table,
-  .expense-report table {
-    font-size: 11px;
+  tr.column-search {
+    display: none !important;
   }
+
+  html[data-debt-print],
+  html[data-debt-print] body {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  nextjs-portal,
+  [data-nextjs-toast],
+  [data-next-badge] {
+    display: none !important;
+  }
+
+  html[data-debt-print] main,
+  html[data-debt-print] main > div {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+
+  html[data-debt-print="simple"] .debt-screen-table,
+  html[data-debt-print="simple"] .debt-detail-banner {
+    display: none !important;
+  }
+
+  html[data-debt-print="detailed"] .debt-detail-banner {
+    display: block !important;
+  }
+
+  html[data-debt-print="detailed"] .debt-detail-banner .debt-sheet-head {
+    flex-wrap: nowrap;
+    align-items: flex-end;
+  }
+
+  html[data-debt-print="detailed"] .debt-detail-banner h1 {
+    font-size: 20px;
+    font-weight: 800;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  html[data-debt-print="detailed"] .debt-detail-banner .debt-title-sep {
+    margin-inline: 2mm;
+    font-weight: 500;
+    color: #0f766e;
+  }
+
+  html[data-debt-print="simple"] .debt-simple-sheet {
+    display: block !important;
+  }
+
+  .debt-sheet-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 6mm;
+    margin: 0 0 3.5mm;
+    padding-bottom: 2.5mm;
+    border-bottom: 2.5px solid #0f766e;
+  }
+
+  .debt-sheet-head h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: #1f1a16;
+  }
+
+  .debt-kicker {
+    margin: 0 0 0.5mm;
+    font-size: 9px;
+    font-weight: 600;
+    color: #0f766e;
+  }
+
+  .debt-meta {
+    margin: 0;
+    text-align: left;
+    font-size: 8.5px;
+    line-height: 1.35;
+    color: #5c534a;
+  }
+
+  .debt-meta strong {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    color: #1f1a16;
+  }
+
+  .debt-simple-sheet .debt-sheet-head h1 {
+    font-size: 18px;
+    font-weight: 800;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .debt-simple-sheet .debt-title-sep {
+    margin-inline: 2mm;
+    font-weight: 500;
+    color: #0f766e;
+  }
+
+  .debt-simple-pair {
+    display: flex;
+    align-items: stretch;
+    gap: 2.5mm;
+  }
+
+  .debt-simple-rule {
+    flex: 0 0 0.7mm;
+    width: 0.7mm;
+    background: #0f766e;
+    align-self: stretch;
+  }
+
+  .debt-simple-pair table {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 10px;
+    line-height: 1.35;
+  }
+
+  .debt-simple-sheet th,
+  .debt-simple-sheet td {
+    padding: 1.6mm 1.4mm;
+    overflow: hidden;
+    vertical-align: middle;
+  }
+
+  .debt-simple-sheet thead th {
+    height: 24mm;
+    background: #115e59;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.35;
+    text-align: center;
+    padding-inline: 0.7mm;
+  }
+
+  .debt-simple-sheet tbody td {
+    border-bottom: 0.5px solid #e4dcd0;
+  }
+
+  .debt-simple-sheet tbody tr:nth-child(even) td {
+    background: #faf7f2;
+  }
+
+  .debt-simple-sheet .debt-col-unit {
+    width: 9mm;
+  }
+
+  .debt-simple-sheet .debt-col-residents {
+    width: 5.5mm;
+  }
+
+  .debt-simple-sheet .debt-col-money {
+    width: 24mm;
+  }
+
+  .debt-simple-sheet .debt-unit {
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .debt-simple-sheet .debt-residents {
+    width: 5.5mm;
+    max-width: 5.5mm;
+    padding: 1.2mm 0;
+    overflow: visible;
+    text-align: center;
+  }
+
+  .debt-simple-sheet thead .debt-residents {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .debt-simple-sheet thead .debt-residents span {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: block;
+    writing-mode: horizontal-tb;
+    white-space: nowrap;
+    line-height: 1;
+    font-size: 10px;
+    font-weight: 700;
+    transform: translate(-50%, -50%) rotate(-90deg);
+  }
+
+  .debt-simple-sheet .debt-num {
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .debt-simple-sheet .debt-due {
+    font-weight: 600;
+  }
+
+  .debt-simple-sheet .debt-zero,
+  .debt-simple-sheet .debt-empty {
+    color: #8a8076;
+    font-weight: 400;
+  }
+
+  .debt-sheet-foot {
+    display: flex;
+    gap: 3mm;
+    margin-top: 3.5mm;
+  }
+
+  .debt-sheet-foot div {
+    flex: 1;
+    padding: 2mm 3mm 2.2mm;
+    border: 0.5px solid #d0c4b4;
+    border-top: 2px solid #0f766e;
+    background: #faf7f2;
+  }
+
+  .debt-sheet-foot span {
+    display: block;
+    font-size: 8px;
+    color: #5c534a;
+  }
+
+  .debt-sheet-foot strong {
+    display: block;
+    margin-top: 0.4mm;
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table {
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table > div {
+    overflow: visible !important;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse;
+    font-size: 8.5px;
+    line-height: 1.3;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table thead {
+    display: table-header-group;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table tfoot {
+    display: table-row-group;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table tbody.debt-detail-next {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table th,
+  html[data-debt-print="detailed"] .debt-screen-table td {
+    width: auto;
+    padding: 1.4mm 1.6mm !important;
+    white-space: normal !important;
+    background: transparent !important;
+    vertical-align: middle;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table thead th {
+    background: #115e59 !important;
+    color: #fff !important;
+    font-size: 7.5px;
+    font-weight: 600;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table tbody td {
+    border-bottom: 0.5px solid #e4dcd0;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table tbody tr:nth-child(even) td {
+    background: #faf7f2 !important;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table tfoot td {
+    background: #f4f0e8 !important;
+    border-top: 2px solid #0f766e;
+    font-weight: 700;
+  }
+
+  html[data-debt-print] .debt-currency {
+    display: none !important;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table .tabular-nums {
+    white-space: nowrap !important;
+  }
+
+  html[data-debt-print="detailed"] .debt-screen-table tr {
+    break-inside: avoid;
+  }
+
 
   .unit-status-grid th,
   .unit-status-grid td,
@@ -72,6 +418,383 @@ body {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
+
+  html[data-expense-print="operating"] body {
+    page: expense-operating;
+  }
+
+  html[data-expense-print="reserve"] body {
+    page: expense-reserve;
+  }
+
+  html[data-expense-print],
+  html[data-expense-print] body,
+  html[data-expense-print] .bg-canvas {
+    background: white !important;
+  }
+
+  html[data-expense-print] aside,
+  html[data-expense-print] header,
+  html[data-expense-print] .expense-report-head {
+    display: none !important;
+  }
+
+  html[data-expense-print] .expense-report > p {
+    margin: 0;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    text-align: center;
+  }
+
+  html[data-expense-print] main,
+  html[data-expense-print] main > div {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+
+  html[data-expense-print] .expense-print-title {
+    display: block;
+    margin: 0 0 4mm;
+    padding-bottom: 2.5mm;
+    border-bottom: 2.5px solid #0f766e;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1.3;
+    white-space: nowrap;
+    color: #134e4a;
+  }
+
+  html[data-expense-print="reserve"] .expense-print-title {
+    border-bottom-color: #b45309;
+    color: #7c2d12;
+  }
+
+  html[data-expense-print] .expense-report .overflow-hidden,
+  html[data-expense-print] .expense-report .overflow-x-auto {
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+  }
+
+  html[data-expense-print] .expense-report table {
+    width: 100%;
+    table-layout: fixed;
+    font-size: 11px;
+    line-height: 1.45;
+  }
+
+  html[data-expense-print] .expense-report th,
+  html[data-expense-print] .expense-report td {
+    width: auto !important;
+    padding: 2mm 2.2mm !important;
+    white-space: normal !important;
+    vertical-align: top;
+    background: transparent !important;
+  }
+
+  html[data-expense-print] .expense-report thead {
+    display: table-header-group;
+  }
+
+  html[data-expense-print] .expense-report tfoot {
+    display: table-footer-group;
+  }
+
+  html[data-expense-print] .expense-report thead th {
+    background: #115e59 !important;
+    color: #fff !important;
+    font-weight: 700;
+  }
+
+  html[data-expense-print] .expense-report tbody td {
+    border-bottom: 0.5px solid #d7efe9;
+  }
+
+  html[data-expense-print] .expense-report tbody tr:nth-child(even) td {
+    background: #f0fdfa !important;
+  }
+
+  html[data-expense-print] .expense-report tfoot td {
+    background: #ecfdf5 !important;
+    border-top: 2px solid #0f766e;
+    font-weight: 700;
+  }
+
+  html[data-expense-print="reserve"] .expense-report thead th {
+    background: #9a3412 !important;
+  }
+
+  html[data-expense-print="reserve"] .expense-report tbody td {
+    border-bottom-color: #f3e4d4;
+  }
+
+  html[data-expense-print="reserve"] .expense-report tbody tr:nth-child(even) td {
+    background: #fff7ed !important;
+  }
+
+  html[data-expense-print="reserve"] .expense-report tfoot td {
+    background: #ffedd5 !important;
+    border-top-color: #b45309;
+  }
+
+  html[data-expense-print] .expense-report [data-col="category"] {
+    width: 32mm !important;
+  }
+
+  html[data-expense-print] .expense-report [data-col="paidAt"] {
+    width: 24mm !important;
+    white-space: nowrap !important;
+  }
+
+  html[data-expense-print] .expense-report [data-col="transaction"] {
+    width: 46mm !important;
+    white-space: nowrap !important;
+  }
+
+  html[data-expense-print] .expense-report [data-col="amount"] {
+    width: 32mm !important;
+    white-space: nowrap !important;
+  }
+
+  html[data-expense-print] .expense-report tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  html[data-expense-log] .expense-screen {
+    display: none !important;
+  }
+
+  html[data-expense-log] .expense-log-sheet {
+    display: block !important;
+  }
+
+  html[data-expense-print] .expense-log-summary {
+    margin-top: 3mm;
+  }
+
+  html[data-expense-print] .expense-log-summary div {
+    display: flex;
+    justify-content: space-between;
+    gap: 4mm;
+    padding: 1.8mm 2mm;
+    border-bottom: 0.5px solid #d7efe9;
+    font-size: 12px;
+  }
+
+  html[data-expense-print="reserve"] .expense-log-summary div {
+    border-bottom-color: #f3e4d4;
+  }
+
+  html[data-expense-print] .expense-log-summary strong {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  html[data-unit-report] body {
+    page: unit-report;
+  }
+
+  html[data-unit-report] .unit-report-controls {
+    display: none !important;
+  }
+
+  html[data-unit-report] main,
+  html[data-unit-report] main > div {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+
+  html[data-unit-report] .unit-report-sheet {
+    max-width: none !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  html[data-unit-report] .unit-report-sheet,
+  html[data-unit-report] .unit-report-sheet th,
+  html[data-unit-report] .unit-report-sheet td {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  html[data-unit-report] .unit-report-sheet h1 {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+
+  html[data-unit-report] .unit-report-sheet table {
+    font-size: 11px;
+  }
+
+  html[data-unit-report] .unit-report-sheet th:not(:first-child),
+  html[data-unit-report] .unit-report-sheet td:not(:first-child) {
+    width: 28mm;
+  }
+
+  html[data-unit-report] .unit-report-sheet thead {
+    display: table-header-group;
+  }
+
+  html[data-unit-report] .unit-report-sheet tr,
+  html[data-unit-report] .unit-report-sheet h2 {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+.expense-print-title,
+.expense-log-sheet {
+  display: none;
+}
+
+.unit-report-sheet {
+  margin-top: 1.5rem;
+  width: 100%;
+  background: white;
+  color: #1c1917;
+  border: 1px solid #e7e0d6;
+  border-radius: 12px;
+  padding: 20px 20px 24px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+.unit-report-sheet header {
+  border-bottom: 2px solid #0f766e;
+  padding-bottom: 10px;
+}
+
+.unit-report-sheet h1 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.45;
+}
+
+.unit-report-sheet header p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.content-grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.content-grid th,
+.content-grid td {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.content-grid th:last-child,
+.content-grid td:last-child {
+  width: auto;
+}
+
+.content-grid .content-grid-search {
+  display: grid;
+  width: 100%;
+}
+
+.content-grid .content-grid-search-size,
+.content-grid .content-grid-search input {
+  grid-area: 1 / 1;
+}
+
+.content-grid .content-grid-search-size {
+  visibility: hidden;
+  height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  box-sizing: border-box;
+  min-width: 4.5rem;
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+}
+
+.content-grid .content-grid-search input {
+  width: 100%;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+
+.unit-report-meta {
+  color: #57534e;
+}
+
+.unit-report-fund {
+  margin-top: 16px;
+}
+
+.unit-report-fund + .unit-report-fund {
+  margin-top: 1.35rem;
+  border-top: 2px solid #0f766e;
+  padding-top: 1.1rem;
+}
+
+.unit-report-fund h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: #115e59;
+}
+
+.unit-report-note {
+  margin-top: 14px;
+  font-size: 13px;
+}
+
+.unit-report-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 0.875rem;
+}
+
+.unit-report-sheet th {
+  background: #115e59;
+  color: white;
+  font-weight: 700;
+  text-align: right;
+  padding: 6px 8px;
+}
+
+.unit-report-sheet th:not(:first-child),
+.unit-report-sheet td:not(:first-child) {
+  width: 11rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.unit-report-sheet td {
+  padding: 5px 8px;
+  border-bottom: 1px solid #efeae3;
+  vertical-align: top;
+}
+
+.unit-report-sheet tbody tr:nth-child(even) td {
+  background: #faf7f2;
+}
+
+.unit-report-open td,
+.unit-report-close td {
+  background: #f4f0e8 !important;
+  font-weight: 700;
+}
+
+.unit-report-close td {
+  border-top: 2px solid #0f766e;
 }
 
 @media (prefers-reduced-motion: reduce) {

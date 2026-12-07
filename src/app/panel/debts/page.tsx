@@ -1,11 +1,12 @@
 import { PageHeader } from "@/components/molecules";
 import { UnitsStatusBoard, type UnitStatusRow } from "@/components/organisms/UnitsStatusBoard";
 import { canSeeReserve, scopedUnitIds } from "@/lib/access";
-import { AMENITY_TYPE_LABEL } from "@/lib/billing";
+import { AMENITY_TYPE_LABEL, monthHasEnded, unpaidBeforeCurrentMonth } from "@/lib/billing";
 import { moneyNumber } from "@/lib/format";
+import { isCurrentRole } from "@/lib/occupancy";
+import { currentJalali, jalaliParts } from "@/lib/jalali";
 import { prisma } from "@/lib/prisma";
 import { userWithAccess } from "@/lib/session";
-import { displayName } from "@/lib/user";
 import { PeriodStatus } from "@prisma/client";
 
 export default async function DebtsPage() {
@@ -28,12 +29,15 @@ export default async function DebtsPage() {
     },
   });
 
+  const asOf = currentJalali();
   const rows: UnitStatusRow[] = units.map((unit) => {
-    const chargeOps = unit.charges
-      .filter((row) => row.period.fund === "OPERATING")
+    const operatingCharges = unit.charges.filter((row) => row.period.fund === "OPERATING");
+    const reserveCharges = unit.charges.filter((row) => row.period.fund === "RESERVE");
+    const chargeOps = operatingCharges
+      .filter((row) => !monthHasEnded(row.period.jalaliYear, row.period.jalaliMonth, asOf))
       .reduce((sum, row) => sum + moneyNumber(row.total), 0);
-    const chargeRes = unit.charges
-      .filter((row) => row.period.fund === "RESERVE")
+    const chargeRes = reserveCharges
+      .filter((row) => !monthHasEnded(row.period.jalaliYear, row.period.jalaliMonth, asOf))
       .reduce((sum, row) => sum + moneyNumber(row.total), 0);
     const payOps = unit.payments
       .filter((row) => row.fund === "OPERATING")
@@ -41,12 +45,46 @@ export default async function DebtsPage() {
     const payRes = unit.payments
       .filter((row) => row.fund === "RESERVE")
       .reduce((sum, row) => sum + moneyNumber(row.amount), 0);
-    const remainingOps = chargeOps - payOps;
-    const remainingRes = chargeRes - payRes;
-    const lastPaid = unit.payments.reduce<Date | null>((latest, payment) => {
-      if (!latest || payment.paidAt > latest) return payment.paidAt;
-      return latest;
-    }, null);
+    const remainingOps =
+      payOps - operatingCharges.reduce((sum, row) => sum + moneyNumber(row.total), 0);
+    const remainingRes =
+      payRes - reserveCharges.reduce((sum, row) => sum + moneyNumber(row.total), 0);
+    const pastPay = (fund: "OPERATING" | "RESERVE") =>
+      unit.payments
+        .filter((row) => row.fund === fund)
+        .filter((row) => {
+          const paid = jalaliParts(row.paidAt);
+          return monthHasEnded(paid.year, paid.month, asOf);
+        })
+        .reduce((sum, row) => sum + moneyNumber(row.amount), 0);
+    const pastOperating = unpaidBeforeCurrentMonth(
+      unit.charges
+        .filter((row) => row.period.fund === "OPERATING")
+        .map((row) => ({
+          year: row.period.jalaliYear,
+          month: row.period.jalaliMonth,
+          amount: moneyNumber(row.total),
+        })),
+      pastPay("OPERATING"),
+      asOf,
+    );
+    const pastReserve = showReserve
+      ? unpaidBeforeCurrentMonth(
+          unit.charges
+            .filter((row) => row.period.fund === "RESERVE")
+            .map((row) => ({
+              year: row.period.jalaliYear,
+              month: row.period.jalaliMonth,
+              amount: moneyNumber(row.total),
+            })),
+          pastPay("RESERVE"),
+          asOf,
+        )
+      : 0;
+    const pastDueOps = -pastOperating;
+    const pastDueRes = -pastReserve;
+    const lastPaidOps = latestPayment(unit.payments.filter((row) => row.fund === "OPERATING"));
+    const lastPaidRes = latestPayment(unit.payments.filter((row) => row.fund === "RESERVE"));
 
     return {
       id: unit.id,
@@ -54,8 +92,11 @@ export default async function DebtsPage() {
       floor: unit.floor,
       area: unit.areaM2 != null ? String(unit.areaM2) : null,
       residents: unit.residentCount,
-      owners: names(unit.occupants.filter((row) => row.role === "OWNER").map((row) => row.user)),
-      tenants: names(unit.occupants.filter((row) => row.role === "TENANT").map((row) => row.user)),
+      ownerFirst: namePart(unit.occupants.filter((row) => row.role === "OWNER" && isCurrentRole(row)), "firstName"),
+      ownerLast: namePart(unit.occupants.filter((row) => row.role === "OWNER" && isCurrentRole(row)), "lastName"),
+      tenantFirst: namePart(unit.occupants.filter((row) => row.role === "TENANT" && isCurrentRole(row)), "firstName"),
+      tenantLast: namePart(unit.occupants.filter((row) => row.role === "TENANT" && isCurrentRole(row)), "lastName"),
+      tenantCount: unit.occupants.filter((row) => row.role === "TENANT" && isCurrentRole(row)).length,
       parking: unit.parkingCount,
       storage: unit.storageCount,
       amenities: unit.amenities
@@ -69,8 +110,10 @@ export default async function DebtsPage() {
       chargeRes,
       payRes,
       remainingRes,
-      remaining: remainingOps + (showReserve ? remainingRes : 0),
-      lastPaidAt: lastPaid ? lastPaid.toISOString() : null,
+      pastDueOps,
+      pastDueRes,
+      lastPaidOps,
+      lastPaidRes,
       electricity: unit.electricityBillId,
       gas: unit.gasBillId,
       water: unit.waterBillId,
@@ -84,7 +127,7 @@ export default async function DebtsPage() {
       <div className="print:hidden">
         <PageHeader
           title="وضعیت واحدها"
-          description="وضعیت همه واحدها در یک نگاه. ستون‌ها را نشان یا پنهان کنید و در صورت نیاز چاپ یا PDF بگیرید."
+          description="بدهی پیشین شارژ و بدهی پیشین صندوق جدا می‌مانند. شارژ را ساکن واحد می‌پردازد و صندوق ذخیره را فقط مالک. اگر مالک خودش ساکن باشد هر دو را می‌پردازد."
         />
       </div>
       <UnitsStatusBoard
@@ -98,6 +141,20 @@ export default async function DebtsPage() {
   );
 }
 
-function names(users: { firstName: string; lastName: string }[]) {
-  return users.map(displayName).filter(Boolean).join("، ");
+function namePart(
+  occupants: { user: { firstName: string; lastName: string } }[],
+  part: "firstName" | "lastName",
+) {
+  return occupants
+    .map((row) => row.user[part].trim())
+    .filter(Boolean)
+    .join("، ");
+}
+
+function latestPayment(payments: { paidAt: Date }[]) {
+  const latest = payments.reduce<Date | null>((current, payment) => {
+    if (!current || payment.paidAt > current) return payment.paidAt;
+    return current;
+  }, null);
+  return latest ? latest.toISOString() : null;
 }

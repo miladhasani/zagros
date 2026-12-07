@@ -1,4 +1,5 @@
 import { verifyIranianNationalId } from "@persian-tools/persian-tools";
+import { faDigits } from "@/lib/format";
 import { normalizeIranianMobile, toLatinDigits } from "@/lib/phone";
 
 export function displayName(user: { firstName: string; lastName: string }) {
@@ -75,7 +76,7 @@ export function isValidCardNumber(raw: string) {
 }
 
 export function formatCardNumber(digits: string) {
-  return digits.replace(/(\d{4})(?=\d)/g, "$1-");
+  return faDigits(sanitizeCardNumberInput(digits));
 }
 
 function luhnValid(digits: string) {

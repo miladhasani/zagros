@@ -2,16 +2,66 @@
 
 import { Button, Icon, type IconName } from "@/components/atoms";
 import { cn } from "@/lib/cn";
+import { faDigits } from "@/lib/format";
 import type { MenuItem } from "@/lib/menu";
 import { Collapse, useSafeReducedMotion } from "@/motion";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 function isActive(pathname: string, href?: string) {
   if (!href) return false;
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function IconTip({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  const [box, setBox] = useState({ top: 0, left: 0 });
+
+  function place() {
+    const rect = anchor.current?.getBoundingClientRect();
+    if (!rect) return;
+    setBox({ top: rect.top + rect.height / 2, left: rect.left });
+    setOpen(true);
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    const hide = () => setOpen(false);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [open]);
+
+  return (
+    <span
+      ref={anchor}
+      className={className}
+      onMouseEnter={place}
+      onMouseLeave={() => setOpen(false)}
+    >
+      {children}
+      {open
+        ? createPortal(
+            <span
+              role="tooltip"
+              style={{ top: box.top, left: box.left }}
+              className="pointer-events-none fixed z-[70] -translate-x-[calc(100%+0.55rem)] -translate-y-1/2 whitespace-nowrap rounded-[var(--radius-sm)] bg-ink px-2.5 py-1.5 text-xs font-medium text-white shadow-md"
+            >
+              {label}
+              <span className="absolute top-1/2 right-0 translate-x-full -translate-y-1/2 border-y-[5px] border-l-[6px] border-y-transparent border-l-ink" />
+            </span>,
+            document.body,
+          )
+        : null}
+    </span>
+  );
 }
 
 function NavLeaf({
@@ -25,20 +75,27 @@ function NavLeaf({
 }) {
   const pathname = usePathname();
   const active = isActive(pathname, item.href);
-  return (
+  const link = (
     <Link
       href={item.href ?? "#"}
       onClick={onNavigate}
-      title={collapsed ? item.label : undefined}
+      aria-label={collapsed ? item.label : undefined}
       className={cn(
         "flex min-h-[var(--touch)] items-center gap-3 rounded-[var(--radius-md)] px-3 text-sm transition-colors duration-[var(--duration-fast)]",
         active ? "bg-accent-soft text-accent-ink" : "text-ink-muted hover:bg-surface-muted hover:text-ink",
         collapsed && "justify-center px-0",
       )}
     >
-      <Icon name={item.icon as IconName} className="size-[1.15rem]" />
+      <Icon name={item.icon as IconName} className="size-6" />
       {!collapsed ? <span className="truncate">{item.label}</span> : null}
     </Link>
+  );
+
+  if (!collapsed) return link;
+  return (
+    <IconTip label={item.label} className="block">
+      {link}
+    </IconTip>
   );
 }
 
@@ -77,7 +134,7 @@ function NavGroup({
           childActive ? "text-accent-ink" : "text-ink-muted hover:bg-surface-muted hover:text-ink",
         )}
       >
-        <Icon name={item.icon as IconName} className="size-[1.15rem]" />
+        <Icon name={item.icon as IconName} className="size-6" />
         <span className="flex-1 truncate text-right">{item.label}</span>
         <motion.span animate={{ rotate: open ? 180 : 0 }} className="inline-flex">
           <Icon name="chevron" className="size-4" />
@@ -113,6 +170,8 @@ export function Sidebar({
 }) {
   const reduce = useSafeReducedMotion();
   const desktopWidth = collapsed ? "var(--sidebar-collapsed)" : "var(--sidebar-width)";
+  const account = items.find((item) => item.id === "account");
+  const menu = items.filter((item) => item.id !== "account");
 
   const body = (
     <div className="flex h-full flex-col">
@@ -122,27 +181,25 @@ export function Sidebar({
         </div>
         {!collapsed ? (
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold text-ink">{buildingName}</p>
+            <p className="truncate text-sm font-bold text-ink">{faDigits(buildingName)}</p>
             <p className="truncate text-xs text-ink-faint">{userName}</p>
           </div>
         ) : null}
       </div>
-      <nav className="flex-1 space-y-1 overflow-y-auto px-2 pb-4">
-        {items.map((item) => (
+      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2">
+        {menu.map((item) => (
           <NavGroup key={item.id} item={item} collapsed={collapsed} onNavigate={onCloseMobile} />
         ))}
       </nav>
-      <div className="hidden border-t border-border p-2 lg:block">
-        <button
-          type="button"
-          onClick={onToggleCollapsed}
-          className="flex min-h-10 w-full items-center justify-center rounded-[var(--radius-md)] text-ink-muted hover:bg-surface-muted"
-        >
-          {collapsed ? "»" : "« جمع شدن منو"}
-        </button>
-      </div>
+      {account ? (
+        <div className="shrink-0 border-t border-border px-2 py-2">
+          <NavGroup item={account} collapsed={collapsed} onNavigate={onCloseMobile} />
+        </div>
+      ) : null}
     </div>
   );
+
+  const collapseLabel = collapsed ? "باز کردن منو" : "جمع کردن منو";
 
   return (
     <>
@@ -168,14 +225,25 @@ export function Sidebar({
         </div>
         {body}
       </motion.aside>
-      <motion.aside
-        className="sticky top-0 hidden h-dvh shrink-0 overflow-hidden border-l border-border bg-surface print:hidden lg:block"
+      <motion.div
+        className="sticky top-0 z-20 hidden h-dvh shrink-0 print:hidden lg:block"
         initial={false}
         animate={{ width: desktopWidth }}
         transition={{ duration: reduce ? 0 : 0.32, ease: [0.22, 1, 0.36, 1] }}
       >
-        {body}
-      </motion.aside>
+        <aside className="h-full overflow-hidden border-l border-border bg-surface">{body}</aside>
+        <IconTip label={collapseLabel} className="absolute top-1/2 left-0 z-10 -translate-x-1/2 -translate-y-1/2">
+          <button
+            type="button"
+            onClick={onToggleCollapsed}
+            aria-label={collapseLabel}
+            aria-expanded={!collapsed}
+            className="flex size-10 items-center justify-center rounded-full bg-accent text-white shadow-lg ring-4 ring-canvas transition-colors duration-[var(--duration-fast)] hover:bg-accent-deep"
+          >
+            <Icon name={collapsed ? "sidebarOpen" : "sidebarClose"} className="size-4" />
+          </button>
+        </IconTip>
+      </motion.div>
     </>
   );
 }

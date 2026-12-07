@@ -3,6 +3,7 @@
 import { updateProfileAction } from "@/actions/auth";
 import { Button, Card, Input } from "@/components/atoms";
 import { FormField, MultiValueField } from "@/components/molecules";
+import { faDigits } from "@/lib/format";
 import { normalizeMobileField, sanitizeMobileInput } from "@/lib/phone";
 import {
   formatCardNumber,
@@ -65,7 +66,7 @@ export function ProfileForm({
           <Input
             id="nationalId"
             name="nationalId"
-            value={nid}
+            value={faDigits(nid)}
             onChange={(event) => setNid(sanitizeNationalIdInput(event.target.value))}
             dir="ltr"
             inputMode="numeric"
@@ -79,7 +80,7 @@ export function ProfileForm({
               id="profile-phones"
               name="phone"
               defaultValue={userPhones({ phone, phones })}
-              placeholder="0912xxxxxxx"
+              placeholder={faDigits("0912xxxxxxx")}
               addLabel="افزودن شماره"
               emptyLabel="هنوز شماره‌ای ثبت نشده"
               duplicateLabel="این شماره از قبل ثبت شده"
@@ -87,7 +88,8 @@ export function ProfileForm({
               dir="ltr"
               inputMode="numeric"
               maxLength={11}
-              formatInput={sanitizeMobileInput}
+              formatInput={(value) => faDigits(sanitizeMobileInput(value))}
+              formatValue={(value) => faDigits(value)}
               normalize={normalizeMobileField}
             />
           </FormField>
@@ -106,7 +108,7 @@ export function ProfileForm({
               dir="ltr"
               inputMode="numeric"
               maxLength={16}
-              formatInput={sanitizeCardNumberInput}
+              formatInput={(value) => faDigits(sanitizeCardNumberInput(value))}
               formatValue={formatCardNumber}
               normalize={normalizeCardField}
             />

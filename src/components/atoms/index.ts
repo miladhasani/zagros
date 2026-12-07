@@ -4,6 +4,8 @@ export { Card } from "./Card";
 export { Container } from "./Container";
 export { DatePicker } from "./DatePicker";
 export { DateSpan } from "./DateSpan";
+export { HoverTip } from "./HoverTip";
+export { IconAction } from "./IconAction";
 export { Icon, type IconName } from "./Icon";
 export { Input, Select, Textarea } from "./Input";
 export { MoneyInput } from "./MoneyInput";

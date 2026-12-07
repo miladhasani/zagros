@@ -4,14 +4,23 @@ import { toLatinDigits } from "@/lib/phone";
 import { format } from "date-fns-jalali";
 import { Decimal } from "@prisma/client/runtime/library";
 
+const LTR_ISOLATE = "\u2066";
+const POP_ISOLATE = "\u2069";
+
 export function faDigits(value: string | number) {
   return digitsEnToFa(String(value));
+}
+
+function faGrouped(value: number) {
+  const digits = digitsEnToFa(addCommas(Math.abs(Math.round(value))));
+  if (value >= 0) return digits;
+  return `${LTR_ISOLATE}-${digits}${POP_ISOLATE}`;
 }
 
 export function faMoney(value: number | Decimal | string, currency = "تومان") {
   const n = typeof value === "number" ? value : Number(value);
   if (Number.isNaN(n)) return "—";
-  return `${digitsEnToFa(addCommas(Math.round(n)))} ${currency}`;
+  return `${faGrouped(n)} ${currency}`;
 }
 
 export function faDate(value: Date | string | null | undefined) {
@@ -44,13 +53,15 @@ export function parseMoneyInput(raw: string) {
   return Number.isFinite(value) ? value : 0;
 }
 
-/** Live money field: Latin digits with a thousands separator every 3 digits. */
+/** Live money field: Persian digits with a thousands separator every 3 digits. */
 export function formatMoneyInput(raw: string) {
   const latin = toLatinDigits(String(raw ?? "")).replace(/[^\d.]/g, "");
   if (!latin) return "";
   const [wholeRaw = "", ...fractionParts] = latin.split(".");
   const whole = wholeRaw.replace(/^0+(?=\d)/, "") || "0";
   const grouped = addCommas(whole);
-  if (!latin.includes(".")) return grouped;
-  return `${grouped}.${fractionParts.join("").replace(/\D/g, "").slice(0, 2)}`;
+  const shown = latin.includes(".")
+    ? `${grouped}.${fractionParts.join("").replace(/\D/g, "").slice(0, 2)}`
+    : grouped;
+  return digitsEnToFa(shown);
 }

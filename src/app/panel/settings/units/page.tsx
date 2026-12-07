@@ -1,6 +1,7 @@
 import { PageHeader } from "@/components/molecules";
 import { UnitsBoard } from "@/components/organisms/UnitsBoard";
 import type { UnitFormValue } from "@/components/organisms/UnitForm";
+import { isCurrentRole } from "@/lib/occupancy";
 import { normalizeLandline } from "@/lib/phone";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
@@ -10,10 +11,15 @@ export default async function UnitsPage() {
   const [units, users] = await Promise.all([
     prisma.unit.findMany({
       orderBy: { number: "asc" },
-      include: { occupants: true },
+      include: {
+        occupants: { include: { user: { select: { phone: true, deletedAt: true } } } },
+      },
     }),
     prisma.user.findMany({
-      where: { isActive: true },
+      where: {
+        deletedAt: null,
+        OR: [{ isActive: true }, { unitRoles: { some: { validTo: null } } }],
+      },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       select: { id: true, firstName: true, lastName: true, phone: true },
     }),
@@ -34,8 +40,10 @@ export default async function UnitsPage() {
     postalCode: unit.postalCode,
     residentCount: unit.residentCount,
     notes: unit.notes,
-    ownerIds: unit.occupants.filter((row) => row.role === "OWNER").map((row) => row.userId),
-    tenantIds: unit.occupants.filter((row) => row.role === "TENANT").map((row) => row.userId),
+    ownerIds: unit.occupants.filter((row) => row.role === "OWNER" && isCurrentRole(row)).map((row) => row.userId),
+    tenantIds: unit.occupants.filter((row) => row.role === "TENANT" && isCurrentRole(row)).map((row) => row.userId),
+    ownerPhones: unit.occupants.filter((row) => row.role === "OWNER" && isCurrentRole(row)).map((row) => row.user.phone),
+    tenantPhones: unit.occupants.filter((row) => row.role === "TENANT" && isCurrentRole(row)).map((row) => row.user.phone),
   }));
 
   return (

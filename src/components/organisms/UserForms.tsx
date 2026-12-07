@@ -1,8 +1,9 @@
 "use client";
 
-import { resetUserPasswordAction, toggleUserAction, upsertUserAction } from "@/actions/users";
-import { Button, Card, Input } from "@/components/atoms";
-import { FormField, MultiValueField } from "@/components/molecules";
+import { resetUserPasswordAction, restoreUserAction, softDeleteUserAction, toggleUserAction, upsertUserAction } from "@/actions/users";
+import { Button, HoverTip, Icon, IconAction, Input } from "@/components/atoms";
+import { FormField, MultiValueField, PickList } from "@/components/molecules";
+import { faDigits } from "@/lib/format";
 import { normalizeMobileField, sanitizeMobileInput } from "@/lib/phone";
 import { formatCardNumber, normalizeCardField, sanitizeCardNumberInput, sanitizeNationalIdInput, userPhones } from "@/lib/user";
 import { useActionState, useEffect, useRef, useState } from "react";
@@ -21,6 +22,7 @@ export type UserFormValue = {
   isAdmin: boolean;
   isSuperAdmin: boolean;
   isActive: boolean;
+  deletedAt: string | null;
   ownerUnitIds: string[];
   tenantUnitIds: string[];
 };
@@ -30,11 +32,13 @@ export function UserForm({
   units,
   onCancel,
   onSaved,
+  onDone,
 }: {
   user?: UserFormValue;
   units: UserFormUnit[];
   onCancel?: () => void;
   onSaved?: (result: { password?: string; name?: string }) => void;
+  onDone?: () => void;
 }) {
   const [state, action, pending] = useActionState(upsertUserAction, null);
   const router = useRouter();
@@ -51,12 +55,11 @@ export function UserForm({
       password: created ? state.password : undefined,
       name: "name" in state ? state.name : undefined,
     });
+    onDone?.();
     router.refresh();
-  }, [state, router, onSaved]);
+  }, [state, router, onSaved, onDone]);
 
   return (
-    <Card>
-      <h2 className="mb-4 text-lg font-semibold">{user ? "ویرایش کاربر" : "کاربر جدید"}</h2>
       <form action={action} className="grid gap-4 sm:grid-cols-2">
         {user ? <input type="hidden" name="id" value={user.id} /> : null}
         <FormField label="نام">
@@ -72,7 +75,7 @@ export function UserForm({
             inputMode="numeric"
             maxLength={10}
             placeholder="۱۰ رقم"
-            value={nationalId}
+            value={faDigits(nationalId)}
             onChange={(event) => setNationalId(sanitizeNationalIdInput(event.target.value))}
           />
         </FormField>
@@ -82,7 +85,7 @@ export function UserForm({
               id="user-phones"
               name="phone"
               defaultValue={user ? userPhones(user) : []}
-              placeholder="0912xxxxxxx"
+              placeholder={faDigits("0912xxxxxxx")}
               addLabel="افزودن شماره"
               emptyLabel="هنوز شماره‌ای ثبت نشده"
               duplicateLabel="این شماره از قبل ثبت شده"
@@ -90,7 +93,8 @@ export function UserForm({
               dir="ltr"
               inputMode="numeric"
               maxLength={11}
-              formatInput={sanitizeMobileInput}
+              formatInput={(value) => faDigits(sanitizeMobileInput(value))}
+              formatValue={(value) => faDigits(value)}
               normalize={normalizeMobileField}
             />
           </FormField>
@@ -109,7 +113,7 @@ export function UserForm({
               dir="ltr"
               inputMode="numeric"
               maxLength={16}
-              formatInput={sanitizeCardNumberInput}
+              formatInput={(value) => faDigits(sanitizeCardNumberInput(value))}
               formatValue={formatCardNumber}
               normalize={normalizeCardField}
             />
@@ -119,11 +123,23 @@ export function UserForm({
           <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
             <fieldset className="grid gap-2">
               <legend className="text-sm font-medium text-ink">مالک واحدها</legend>
-              <UnitChecks name="ownerUnit" units={units} selected={user?.ownerUnitIds ?? []} />
+              <PickList
+                name="ownerUnit"
+                options={units.map((unit) => ({ id: unit.id, label: `واحد ${faDigits(unit.number)}` }))}
+                selected={user?.ownerUnitIds ?? []}
+                placeholder="افزودن واحد"
+                emptyLabel="شماره واحد را بنویسید"
+              />
             </fieldset>
             <fieldset className="grid gap-2">
               <legend className="text-sm font-medium text-ink">مستاجر واحدها</legend>
-              <UnitChecks name="tenantUnit" units={units} selected={user?.tenantUnitIds ?? []} />
+              <PickList
+                name="tenantUnit"
+                options={units.map((unit) => ({ id: unit.id, label: `واحد ${faDigits(unit.number)}` }))}
+                selected={user?.tenantUnitIds ?? []}
+                placeholder="افزودن واحد"
+                emptyLabel="شماره واحد را بنویسید"
+              />
             </fieldset>
           </div>
         ) : (
@@ -143,86 +159,103 @@ export function UserForm({
         {state && "error" in state && state.error ? (
           <p className="text-sm text-danger sm:col-span-2">{state.error}</p>
         ) : null}
-        {state && "ok" in state && state.ok ? (
-          <p className="text-sm text-success sm:col-span-2">کاربر ذخیره شد.</p>
-        ) : null}
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <Button type="submit" disabled={pending}>
             {pending ? "در حال ذخیره..." : user ? "ذخیره کاربر" : "ایجاد کاربر"}
           </Button>
-          {user && onCancel ? (
+          {onCancel ? (
             <Button type="button" variant="outline" onClick={onCancel}>
               انصراف
             </Button>
           ) : null}
         </div>
       </form>
-    </Card>
-  );
-}
-
-function UnitChecks({
-  name,
-  units,
-  selected,
-}: {
-  name: string;
-  units: UserFormUnit[];
-  selected: string[];
-}) {
-  return (
-    <div className="grid max-h-40 gap-1 overflow-auto rounded-[var(--radius-md)] border border-border p-2">
-      {units.map((unit) => (
-        <label key={`${name}-${unit.id}`} className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            name={name}
-            value={unit.id}
-            defaultChecked={selected.includes(unit.id)}
-            className="accent-accent"
-          />
-          واحد {unit.number}
-        </label>
-      ))}
-    </div>
   );
 }
 
 export function UserRowActions({
   userId,
+  deletedAt,
   onEdit,
 }: {
   userId: string;
+  deletedAt?: string | null;
   onEdit?: () => void;
 }) {
   const [password, setPassword] = useState<string | null>(null);
 
-  return (
-    <div className="flex flex-wrap gap-2">
-      {onEdit ? (
-        <Button variant="outline" size="sm" onClick={onEdit}>
-          ویرایش
-        </Button>
-      ) : null}
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={async () => {
-          await toggleUserAction(userId);
-        }}
-      >
-        فعال/غیرفعال
-      </Button>
-      <Button
+  const router = useRouter();
+
+  if (deletedAt) {
+    return (
+      <IconAction
+        label="بازیابی"
+        icon="restore"
         variant="secondary"
-        size="sm"
-        onClick={async () => {
-          const result = await resetUserPasswordAction(userId);
-          if (result && "password" in result && result.password) setPassword(result.password);
+        onClick={() => {
+          void restoreUserAction(userId).then(() => router.refresh());
         }}
-      >
-        رمز جدید
-      </Button>
+      />
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1">
+      {onEdit ? (
+        <HoverTip label="ویرایش">
+          <Button variant="outline" size="sm" className="size-9 min-h-9 px-0" aria-label="ویرایش" onClick={onEdit}>
+            <Icon name="pencil" className="size-4" />
+          </Button>
+        </HoverTip>
+      ) : null}
+      <HoverTip label="فعال/غیرفعال">
+        <Button
+          variant="outline"
+          size="sm"
+          className="size-9 min-h-9 px-0"
+          aria-label="فعال/غیرفعال"
+          onClick={async () => {
+            await toggleUserAction(userId);
+          }}
+        >
+          <Icon name="power" className="size-4" />
+        </Button>
+      </HoverTip>
+      <HoverTip label="رمز جدید">
+        <Button
+          variant="secondary"
+          size="sm"
+          className="size-9 min-h-9 px-0"
+          aria-label="رمز جدید"
+          onClick={async () => {
+            const result = await resetUserPasswordAction(userId);
+            if (result && "password" in result && result.password) setPassword(result.password);
+          }}
+        >
+          <Icon name="key" className="size-4" />
+        </Button>
+      </HoverTip>
+      <IconAction
+        label="حذف"
+        icon="trash"
+        variant="danger"
+        onClick={() => {
+          if (
+            !confirm(
+              "این شخص از واحدهای فعلی برداشته می‌شود و دیگر در فهرست‌ها دیده نمی‌شود. سوابق قبلی می‌ماند. ادامه می‌دهید؟",
+            )
+          ) {
+            return;
+          }
+          void softDeleteUserAction(userId).then((result) => {
+            if (result && "error" in result && result.error) {
+              alert(result.error);
+              return;
+            }
+            router.refresh();
+          });
+        }}
+      />
       {password ? (
         <span className="font-mono text-xs text-accent-ink" dir="ltr">
           {password}
