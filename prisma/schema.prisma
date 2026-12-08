@@ -358,9 +358,10 @@ model Document {
 }
 
 model ExpenseCategory {
-  id        String            @id @default(cuid())
-  name      String
-  fund      FundType          @default(OPERATING)
+  id          String            @id @default(cuid())
+  name        String
+  description String            @default("")
+  fund        FundType          @default(OPERATING)
   sortOrder Int               @default(0)
   isActive  Boolean           @default(true)
   expenses  BuildingExpense[]

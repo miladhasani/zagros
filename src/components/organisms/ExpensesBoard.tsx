@@ -1,6 +1,12 @@
 "use client";
 
-import { createExpenseAction, deleteExpenseAction, loadExpenseLog, updateExpenseAction } from "@/actions/expenses";
+import {
+  createExpenseAction,
+  deleteExpenseAction,
+  loadAnnualExpenseReport,
+  loadExpenseLog,
+  updateExpenseAction,
+} from "@/actions/expenses";
 import { Button, DatePicker, DateSpan, IconAction, Input, MoneyInput, Select, Textarea } from "@/components/atoms";
 import { AddButton, FormField, Modal } from "@/components/molecules";
 import { ColumnChooser, useColumnVisibility } from "@/components/organisms/ColumnChooser";
@@ -10,7 +16,7 @@ import { expenseBasePath } from "@/lib/expenses";
 import { cn } from "@/lib/cn";
 import { faDigits, faMoney, parseMoneyInput } from "@/lib/format";
 import { toLatinDigits } from "@/lib/phone";
-import { JALALI_MONTHS, periodLabel } from "@/lib/jalali";
+import { JALALI_MONTHS, periodLabel, shiftJalaliMonth } from "@/lib/jalali";
 import type { FundType } from "@prisma/client";
 import { useActionState, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -56,6 +62,9 @@ export function ExpensesBoard({
   const [logOpen, setLogOpen] = useState(false);
   const [log, setLog] = useState<ExpenseLog | null>(null);
   const [printLog, setPrintLog] = useState(false);
+  const [annualOpen, setAnnualOpen] = useState(false);
+  const [annual, setAnnual] = useState<AnnualExpenseReport | null>(null);
+  const [printAnnual, setPrintAnnual] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.expensePrint = fund === "RESERVE" ? "reserve" : "operating";
@@ -76,6 +85,18 @@ export function ExpensesBoard({
     setPrintLog(false);
   }, [printLog, log]);
 
+  useEffect(() => {
+    if (!printAnnual || !annual) return;
+    document.documentElement.dataset.expenseLog = "1";
+    const cleanup = () => {
+      delete document.documentElement.dataset.expenseLog;
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.print();
+    setPrintAnnual(false);
+  }, [printAnnual, annual]);
+
   return (
     <div className="grid gap-6">
       <div className="expense-screen grid gap-6">
@@ -84,6 +105,7 @@ export function ExpensesBoard({
         month={month}
         basePath={basePath}
         onPrint={isStaff ? () => setLogOpen(true) : () => window.print()}
+        onAnnual={() => setAnnualOpen(true)}
       />
       <ExpenseReport
         buildingName={buildingName}
@@ -132,6 +154,7 @@ export function ExpensesBoard({
             year={year}
             month={month}
             onDone={(next) => {
+              setAnnual(null);
               setLog(next);
               setLogOpen(false);
               setPrintLog(true);
@@ -139,6 +162,20 @@ export function ExpensesBoard({
           />
         </Modal>
       ) : null}
+      <Modal open={annualOpen} title="گزارش سالانه" onClose={() => setAnnualOpen(false)} size="md">
+        <AnnualExpenseForm
+          key={`${year}-${month}`}
+          fund={fund}
+          year={year}
+          month={month}
+          onDone={(next) => {
+            setLog(null);
+            setAnnual(next);
+            setAnnualOpen(false);
+            setPrintAnnual(true);
+          }}
+        />
+      </Modal>
       {log ? (
         <ExpenseLogSheet
           buildingName={buildingName}
@@ -146,6 +183,9 @@ export function ExpensesBoard({
           currency={currency}
           log={log}
         />
+      ) : null}
+      {annual ? (
+        <AnnualExpenseSheet buildingName={buildingName} currency={currency} fund={fund} report={annual} />
       ) : null}
     </div>
   );
@@ -156,11 +196,13 @@ function MonthToolbar({
   month,
   basePath,
   onPrint,
+  onAnnual,
 }: {
   year: number;
   month: number;
   basePath: string;
   onPrint: () => void;
+  onAnnual: () => void;
 }) {
   const router = useRouter();
   const [nextYear, setNextYear] = useState(year);
@@ -204,9 +246,14 @@ function MonthToolbar({
           onBlur={() => go(nextYear, nextMonth)}
         />
       </div>
-      <Button variant="secondary" onClick={onPrint}>
-        چاپ / PDF
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={onAnnual}>
+          گزارش سالانه
+        </Button>
+        <Button variant="secondary" onClick={onPrint}>
+          چاپ / PDF
+        </Button>
+      </div>
     </div>
   );
 }
@@ -638,9 +685,9 @@ function ExpenseLogForm({
   );
 }
 
-function logSpan(log: ExpenseLog) {
-  const start = periodLabel(log.fromYear, log.fromMonth);
-  const end = periodLabel(log.toYear, log.toMonth);
+function logSpan(range: { fromYear: number; fromMonth: number; toYear: number; toMonth: number }) {
+  const start = periodLabel(range.fromYear, range.fromMonth);
+  const end = periodLabel(range.toYear, range.toMonth);
   return start === end ? start : `${start} تا ${end}`;
 }
 
@@ -710,6 +757,216 @@ function ExpenseLogSheet({
             <td data-col="paidAt" />
             <td data-col="transaction" />
             <td data-col="amount" className="px-3 py-2.5 text-left tabular-nums">{faMoney(total, currency)}</td>
+          </tr>
+        </tfoot>
+      </table>
+      <section className="expense-log-summary">
+        {lines.map((line) => (
+          <div key={line.label}>
+            <span>{line.label}</span>
+            <strong>{faMoney(line.amount, currency)}</strong>
+          </div>
+        ))}
+      </section>
+    </article>
+  );
+}
+
+type AnnualExpenseReport = {
+  fromYear: number;
+  fromMonth: number;
+  toYear: number;
+  toMonth: number;
+  opening: number;
+  closing: number;
+  deposited: number;
+  fines: number;
+  storage: number | null;
+  rows: { id: string; name: string; description: string; amount: number }[];
+};
+
+function shareOfDeposits(amount: number, deposited: number) {
+  if (!(deposited > 0)) return "—";
+  const percent = Math.round((amount / deposited) * 1000) / 10;
+  const text = Number.isInteger(percent) ? String(percent) : percent.toFixed(1);
+  return `${faDigits(text)}٪`;
+}
+
+function AnnualExpenseForm({
+  fund,
+  year,
+  month,
+  onDone,
+}: {
+  fund: FundType;
+  year: number;
+  month: number;
+  onDone: (report: AnnualExpenseReport) => void;
+}) {
+  const start = shiftJalaliMonth(year, month, -11);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const openingRaw = String(data.get("opening") ?? "").trim();
+    const closingRaw = String(data.get("closing") ?? "").trim();
+    if (!openingRaw || !closingRaw) {
+      setError("موجودی حساب قبل و پایان بازه را وارد کنید");
+      return;
+    }
+    const opening = parseMoneyInput(openingRaw);
+    const closing = parseMoneyInput(closingRaw);
+    if (opening < 0 || closing < 0) {
+      setError("موجودی حساب نمی‌تواند منفی باشد");
+      return;
+    }
+    setPending(true);
+    setError(null);
+    const result = await loadAnnualExpenseReport({
+      fund,
+      fromYear: readLogYear(String(data.get("fromYear") ?? ""), start.year),
+      fromMonth: Number(data.get("fromMonth")),
+      toYear: readLogYear(String(data.get("toYear") ?? ""), year),
+      toMonth: Number(data.get("toMonth")),
+    });
+    setPending(false);
+    if (!("ok" in result) || !result.ok) {
+      setError("error" in result ? result.error : "گزارش ساخته نشد");
+      return;
+    }
+    onDone({
+      fromYear: result.fromYear,
+      fromMonth: result.fromMonth,
+      toYear: result.toYear,
+      toMonth: result.toMonth,
+      opening,
+      closing,
+      deposited: result.deposited,
+      fines: result.fines,
+      storage: result.storage,
+      rows: result.rows,
+    });
+  }
+
+  return (
+    <form onSubmit={submit} className="grid gap-4">
+      <p className="text-sm text-ink-muted">
+        جمع هر نوع هزینه در این بازه، با سهم آن از واریزی‌ها. پیش‌فرض، دوازده ماه تا ماه انتخاب‌شده است. موجودی حساب را برای ابتدا و پایان همین بازه وارد کنید.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField label="از">
+          <div className="flex gap-2">
+            <Select name="fromMonth" defaultValue={String(start.month)} className="min-w-0 flex-1">
+              {JALALI_MONTHS.map((label, index) => (
+                <option key={label} value={index + 1}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Input name="fromYear" defaultValue={faDigits(start.year)} inputMode="numeric" className="w-24" />
+          </div>
+        </FormField>
+        <FormField label="تا">
+          <div className="flex gap-2">
+            <Select name="toMonth" defaultValue={String(month)} className="min-w-0 flex-1">
+              {JALALI_MONTHS.map((label, index) => (
+                <option key={label} value={index + 1}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Input name="toYear" defaultValue={faDigits(year)} inputMode="numeric" className="w-24" />
+          </div>
+        </FormField>
+        <FormField label="موجودی حساب قبل از بازه">
+          <MoneyInput name="opening" required />
+        </FormField>
+        <FormField label="موجودی حساب پایان بازه">
+          <MoneyInput name="closing" required />
+        </FormField>
+      </div>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={pending}>
+          {pending ? "در حال آماده‌سازی..." : "چاپ گزارش سالانه"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function AnnualExpenseSheet({
+  buildingName,
+  currency,
+  fund,
+  report,
+}: {
+  buildingName: string;
+  currency: string;
+  fund: FundType;
+  report: AnnualExpenseReport;
+}) {
+  const total = report.rows.reduce((sum, row) => sum + row.amount, 0);
+  const title = fund === "RESERVE" ? "گزارش سالانه هزینه‌های صندوق ذخیره" : "گزارش سالانه هزینه‌های شارژ";
+  const span = logSpan(report);
+  const lines: { label: string; amount: number }[] = [
+    { label: "جمع واریزی‌ها", amount: report.deposited },
+    { label: "جریمه‌ها", amount: report.fines },
+  ];
+  if (report.storage != null) lines.push({ label: "اجاره انباری مشاع", amount: report.storage });
+  lines.push(
+    { label: "موجودی حساب قبل از بازه", amount: report.opening },
+    { label: "موجودی حساب پایان بازه", amount: report.closing },
+  );
+
+  return (
+    <article className="expense-report expense-log-sheet">
+      <h1 className="expense-print-title">
+        {faDigits(buildingName)} — {title} — {span}
+      </h1>
+      <table className="content-grid border-collapse text-sm">
+        <thead>
+          <tr>
+            <th data-col="annualType" className="px-3 py-2.5 text-right font-medium">نوع</th>
+            <th data-col="description" className="px-3 py-2.5 text-right font-medium">شرح</th>
+            <th data-col="amount" className="px-3 py-2.5 text-left font-medium">جمع</th>
+            <th data-col="share" className="px-3 py-2.5 text-left font-medium">سهم از واریزی</th>
+          </tr>
+        </thead>
+        <tbody>
+          {report.rows.length ? (
+            report.rows.map((row) => (
+              <tr key={row.id} className="border-t border-border">
+                <td data-col="annualType" className="px-3 py-2">{faDigits(row.name)}</td>
+                <td data-col="description" className="px-3 py-2">
+                  {row.description ? faDigits(row.description) : "—"}
+                </td>
+                <td data-col="amount" className="px-3 py-2 text-left whitespace-nowrap tabular-nums">
+                  {faMoney(row.amount, currency)}
+                </td>
+                <td data-col="share" className="px-3 py-2 text-left whitespace-nowrap tabular-nums">
+                  {shareOfDeposits(row.amount, report.deposited)}
+                </td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td colSpan={4} className="px-3 py-6 text-center text-ink-muted">
+                در این بازه هزینه‌ای ثبت نشده است.
+              </td>
+            </tr>
+          )}
+        </tbody>
+        <tfoot>
+          <tr className="border-t-2 border-border-strong font-medium">
+            <td data-col="annualType" className="px-3 py-2.5">جمع</td>
+            <td data-col="description" />
+            <td data-col="amount" className="px-3 py-2.5 text-left tabular-nums">{faMoney(total, currency)}</td>
+            <td data-col="share" className="px-3 py-2.5 text-left tabular-nums">
+              {shareOfDeposits(total, report.deposited)}
+            </td>
           </tr>
         </tfoot>
       </table>

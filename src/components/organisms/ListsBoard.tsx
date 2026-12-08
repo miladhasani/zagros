@@ -12,7 +12,7 @@ import {
   renameDocumentKindAction,
   restoreDocumentKindAction,
 } from "@/actions/personnel";
-import { Badge, Button, IconAction, Input } from "@/components/atoms";
+import { Badge, Button, IconAction, Input, Textarea } from "@/components/atoms";
 import { AddButton, FormField, Modal } from "@/components/molecules";
 import { DataTable } from "@/components/organisms/DataTable";
 import { faDigits } from "@/lib/format";
@@ -23,6 +23,7 @@ import { useRouter } from "next/navigation";
 export type ExpenseCategoryRow = {
   id: string;
   name: string;
+  description: string;
   isActive: boolean;
   expenseCount: number;
 };
@@ -95,7 +96,7 @@ function CategorySection({
       <Modal
         open={editor !== null}
         size="md"
-        title={renaming ? "تغییر نام" : "نوع جدید"}
+        title={renaming ? "ویرایش نوع" : "نوع جدید"}
         onClose={() => setEditor(null)}
       >
         {editor === "add" ? (
@@ -134,6 +135,9 @@ function AddCategoryForm({
       <input type="hidden" name="fund" value={fund} />
       <FormField label="نوع جدید">
         <Input name="name" required placeholder={placeholder} />
+      </FormField>
+      <FormField label="شرح">
+        <Textarea name="description" rows={3} placeholder="چه هزینه‌هایی در این نوع جمع می‌شوند" />
       </FormField>
       {state && "error" in state && state.error ? <p className="text-sm text-danger">{state.error}</p> : null}
       <div className="flex flex-wrap gap-2">
@@ -181,6 +185,14 @@ function RenameCategoryForm({
       <FormField label="عنوان">
         <Input name="name" defaultValue={category.name} required />
       </FormField>
+      <FormField label="شرح">
+        <Textarea
+          name="description"
+          rows={3}
+          defaultValue={category.description}
+          placeholder="چه هزینه‌هایی در این نوع جمع می‌شوند"
+        />
+      </FormField>
       {error ? <p className="text-sm text-danger">{error}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={pending}>
@@ -223,6 +235,11 @@ function CategoryTable({
             render: (row) => row.name,
           },
           {
+            key: "categoryDescription",
+            header: "شرح",
+            render: (row) => (row.description ? faDigits(row.description) : "—"),
+          },
+          {
             key: "usage",
             header: "هزینه‌های ثبت‌شده",
             render: (row) => faDigits(row.expenseCount),
@@ -240,7 +257,7 @@ function CategoryTable({
               <div className="flex items-center gap-1">
                 {row.isActive ? (
                   <>
-                    <IconAction label="تغییر نام" icon="pencil" onClick={() => onRename(row)} />
+                    <IconAction label="ویرایش" icon="pencil" onClick={() => onRename(row)} />
                     <IconAction
                       label="حذف"
                       icon="trash"

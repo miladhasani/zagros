@@ -8,6 +8,7 @@ function toRows(
   categories: {
     id: string;
     name: string;
+    description: string;
     isActive: boolean;
     _count: { expenses: number };
   }[],
@@ -15,6 +16,7 @@ function toRows(
   return categories.map((row) => ({
     id: row.id,
     name: row.name,
+    description: row.description,
     isActive: row.isActive,
     expenseCount: row._count.expenses,
   }));

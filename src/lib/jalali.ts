@@ -43,6 +43,13 @@ export function periodLabel(year: number, month: number) {
   return `${JALALI_MONTHS[month - 1] ?? month} ${digitsEnToFa(String(year))}`;
 }
 
+/** Moves a Jalali month by `delta` months. Negative delta steps backward. */
+export function shiftJalaliMonth(year: number, month: number, delta: number) {
+  const index = year * 12 + (month - 1) + delta;
+  const monthIndex = ((index % 12) + 12) % 12;
+  return { year: Math.floor(index / 12), month: monthIndex + 1 };
+}
+
 export function jalaliDateValue(date: Date) {
   return format(date, "yyyy/MM/dd");
 }

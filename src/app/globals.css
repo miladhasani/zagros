@@ -546,6 +546,10 @@ body {
     width: 32mm !important;
   }
 
+  html[data-expense-print] .expense-report [data-col="annualType"] {
+    width: 52mm !important;
+  }
+
   html[data-expense-print] .expense-report [data-col="paidAt"] {
     width: 24mm !important;
     white-space: nowrap !important;
@@ -558,6 +562,11 @@ body {
 
   html[data-expense-print] .expense-report [data-col="amount"] {
     width: 32mm !important;
+    white-space: nowrap !important;
+  }
+
+  html[data-expense-print] .expense-report [data-col="share"] {
+    width: 28mm !important;
     white-space: nowrap !important;
   }
 
@@ -710,6 +719,12 @@ body {
   tr.screen-page-off {
     display: table-row;
   }
+}
+
+.content-grid td[data-col="categoryDescription"] {
+  white-space: normal;
+  max-width: 28rem;
+  vertical-align: top;
 }
 
 .content-grid td:is([data-col="cardNumber"], [data-col="phone"]) {
