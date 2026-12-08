@@ -8,6 +8,28 @@ import { faDigits } from "@/lib/format";
 import { displayName, formatCardNumber } from "@/lib/user";
 import { useCallback, useState } from "react";
 
+function stackedValues(values: string[], labels: Record<string, string>, format: (value: string) => string) {
+  return (
+    <span className="stacked-cell">
+      {labeledItems(values, labels, format).map((item) => (
+        <span key={item} className="stacked-item">
+          {item}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function labeledItems(values: string[], labels: Record<string, string>, format: (value: string) => string) {
+  const shown = values.filter(Boolean);
+  if (!shown.length) return ["—"];
+  return shown.map((value) => {
+    const label = labels[value]?.trim();
+    const text = format(value);
+    return label ? `${text} (${label})` : text;
+  });
+}
+
 export function UsersBoard({
   users,
   units,
@@ -77,16 +99,13 @@ export function UsersBoard({
           {
             key: "phone",
             header: "شماره موبایل",
-            render: (row) => faDigits(row.phones.length ? row.phones.join("، ") : row.phone),
+            render: (row) => stackedValues(row.phones.length ? row.phones : [row.phone], row.phoneLabels, faDigits),
           },
           { key: "nationalId", header: "کد ملی", render: (row) => (row.nationalId ? faDigits(row.nationalId) : "—") },
           {
             key: "cardNumber",
             header: "شماره کارت",
-            render: (row) =>
-              row.cardNumbers.length
-                ? row.cardNumbers.map(formatCardNumber).join("، ")
-                : "—",
+            render: (row) => stackedValues(row.cardNumbers, row.cardLabels, formatCardNumber),
           },
           {
             key: "active",

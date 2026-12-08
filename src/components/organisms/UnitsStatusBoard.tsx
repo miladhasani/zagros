@@ -2,6 +2,7 @@
 
 import { Button, DateSpan, Icon } from "@/components/atoms";
 import { ColumnChooser, useColumnPreferences, useColumnVisibility } from "@/components/organisms/ColumnChooser";
+import { GridPager, rowOnPage, useGridPage } from "@/components/organisms/GridPager";
 import { ColumnSearchRow, columnNodeText, filterByColumns, useColumnFilters } from "@/components/organisms/ColumnSearch";
 import { faDateTime, faDigits, faMoney } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -181,6 +182,8 @@ export function UnitsStatusBoard({
       }),
     [rows, active, queries, currency],
   );
+  const queryKey = active.map((column) => queries[column.key] ?? "").join("\u0001");
+  const paging = useGridPage("unit-status", tableRows.length, queryKey);
   const tableTotals = tableRows.reduce(
     (sum, row) => ({
       residents: sum.residents + row.residents,
@@ -338,8 +341,14 @@ export function UnitsStatusBoard({
               )}
               {[tableRows.slice(0, 28), tableRows.slice(28)].filter((group) => group.length).map((group, groupIndex) => (
               <tbody key={groupIndex} className={groupIndex > 0 ? "debt-detail-next" : undefined}>
-                {group.map((row) => (
-                  <tr key={row.id} className="border-t border-border hover:bg-surface-muted/70">
+                {group.map((row, index) => (
+                  <tr
+                    key={row.id}
+                    className={cn(
+                      "border-t border-border hover:bg-surface-muted/70",
+                      rowOnPage(groupIndex * 28 + index, paging.start, paging.end),
+                    )}
+                  >
                     {active.map((column, index) => (
                       <td
                         key={column.key}
@@ -388,6 +397,7 @@ export function UnitsStatusBoard({
               </tfoot>
             </table>
           </div>
+          <GridPager {...paging} />
         </div>
       ) : (
         <p className="rounded-[var(--radius-lg)] border border-dashed border-border-strong bg-surface-muted px-6 py-12 text-center text-ink-muted">

@@ -50,6 +50,35 @@ export function collectMobiles(formData: FormData, name = "phone") {
   ];
 }
 
+export function collectLabeledValues(
+  formData: FormData,
+  valueName: string,
+  labelName: string,
+  normalize: (raw: string) => string,
+) {
+  const rawValues = formData.getAll(valueName).map(String);
+  const rawLabels = formData.getAll(labelName).map((value) => String(value).trim());
+  const values: string[] = [];
+  const labels: Record<string, string> = {};
+  rawValues.forEach((raw, index) => {
+    const value = normalize(raw);
+    if (!value || values.includes(value)) return;
+    values.push(value);
+    const label = rawLabels[index] ?? "";
+    if (label) labels[value] = label;
+  });
+  return { values, labels };
+}
+
+export function readLabelMap(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const labels: Record<string, string> = {};
+  for (const [key, label] of Object.entries(value)) {
+    if (typeof label === "string" && label.trim()) labels[key] = label.trim();
+  }
+  return labels;
+}
+
 export function collectCardNumbers(formData: FormData, name = "cardNumber") {
   return [
     ...new Set(

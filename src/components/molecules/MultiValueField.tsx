@@ -17,6 +17,9 @@ export type MultiValueFieldProps = {
   normalize?: (value: string) => string;
   formatInput?: (value: string) => string;
   formatValue?: (value: string) => string;
+  noteName?: string;
+  notes?: Record<string, string>;
+  notePlaceholder?: string;
   id?: string;
 };
 
@@ -38,12 +41,16 @@ export function MultiValueField({
   normalize = defaultNormalize,
   formatInput,
   formatValue,
+  noteName,
+  notes = {},
+  notePlaceholder = "توضیح",
   id,
 }: MultiValueFieldProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const inputRef = useRef<HTMLInputElement>(null);
   const [values, setValues] = useState(() => unique(defaultValue.map(normalize).filter(Boolean)));
+  const [noteByValue, setNoteByValue] = useState<Record<string, string>>(() => ({ ...notes }));
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const pendingDraft = normalize(draft);
@@ -99,9 +106,32 @@ export function MultiValueField({
               key={item}
               className="flex min-h-[var(--touch)] items-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-3"
             >
-              <span className="min-w-0 flex-1 truncate text-sm text-ink" dir={dir}>
+              <span
+                className={
+                  noteName
+                    ? "shrink-0 whitespace-nowrap text-sm text-ink"
+                    : "min-w-0 flex-1 truncate text-sm text-ink"
+                }
+                dir={dir}
+              >
                 {formatValue ? formatValue(item) : item}
               </span>
+              {noteName ? (
+                <Input
+                  name={noteName}
+                  value={noteByValue[item] ?? ""}
+                  onChange={(event) =>
+                    setNoteByValue((current) => ({ ...current, [item]: event.target.value }))
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.preventDefault();
+                  }}
+                  placeholder={notePlaceholder}
+                  aria-label={notePlaceholder}
+                  autoComplete="off"
+                  className="min-h-9 min-w-0 flex-1"
+                />
+              ) : null}
               <button
                 type="button"
                 className="flex size-8 items-center justify-center rounded-full text-ink-faint hover:bg-danger-soft hover:text-danger"

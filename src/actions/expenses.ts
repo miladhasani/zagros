@@ -68,7 +68,9 @@ export async function loadExpenseLog(input: {
       : Promise.resolve([]),
   ]);
 
-  const rows = expenses.filter((row) => inMonthRange(row.jalaliYear, row.jalaliMonth, range.from, range.to));
+  const rows = expenses
+    .filter((row) => inMonthRange(row.jalaliYear, row.jalaliMonth, range.from, range.to))
+    .sort((a, b) => Number(b.amount) - Number(a.amount) || a.paidAt.getTime() - b.paidAt.getTime());
   const deposited = payments.reduce((sum, row) => {
     const paid = jalaliParts(row.paidAt);
     return inMonthRange(paid.jalaliYear, paid.jalaliMonth, range.from, range.to) ? sum + Number(row.amount) : sum;

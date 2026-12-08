@@ -9,11 +9,12 @@ import { syncRoles } from "@/lib/occupancy";
 import { randomPassword } from "@/lib/files";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
+import { normalizeIranianMobile } from "@/lib/phone";
 import {
-  collectCardNumbers,
-  collectMobiles,
+  collectLabeledValues,
   displayName,
   isValidNationalId,
+  normalizeCardField,
   normalizeNationalId,
 } from "@/lib/user";
 
@@ -37,9 +38,11 @@ export async function upsertUserAction(_: unknown, formData: FormData) {
     return { error: parsed.error.issues[0]?.message ?? "داده نامعتبر است" };
   }
 
-  const phones = collectMobiles(formData);
+  const phoneEntries = collectLabeledValues(formData, "phone", "phoneLabel", (raw) => normalizeIranianMobile(raw) ?? "");
+  const cardEntries = collectLabeledValues(formData, "cardNumber", "cardLabel", normalizeCardField);
+  const phones = phoneEntries.values;
   if (!phones.length) return { error: "حداقل یک شماره موبایل لازم است" };
-  const cardNumbers = collectCardNumbers(formData);
+  const cardNumbers = cardEntries.values;
 
   const nationalId = normalizeNationalId(parsed.data.nationalId ?? "");
   if (nationalId && !isValidNationalId(nationalId)) {
@@ -87,8 +90,10 @@ export async function upsertUserAction(_: unknown, formData: FormData) {
         lastName: parsed.data.lastName,
         phone: phones[0],
         phones,
+        phoneLabels: phoneEntries.labels,
         nationalId,
         cardNumbers,
+        cardLabels: cardEntries.labels,
         isAdmin: current.isSuperAdmin ? true : parsed.data.isAdmin,
       },
     });
@@ -105,8 +110,10 @@ export async function upsertUserAction(_: unknown, formData: FormData) {
         lastName: current.lastName,
         phone: current.phone,
         phones: current.phones,
+        phoneLabels: current.phoneLabels,
         nationalId: current.nationalId,
         cardNumbers: current.cardNumbers,
+        cardLabels: current.cardLabels,
         isAdmin: current.isAdmin,
       },
       after: {
@@ -114,8 +121,10 @@ export async function upsertUserAction(_: unknown, formData: FormData) {
         lastName: user.lastName,
         phone: user.phone,
         phones: user.phones,
+        phoneLabels: user.phoneLabels,
         nationalId: user.nationalId,
         cardNumbers: user.cardNumbers,
+        cardLabels: user.cardLabels,
         isAdmin: user.isAdmin,
       },
     });
@@ -131,8 +140,10 @@ export async function upsertUserAction(_: unknown, formData: FormData) {
       lastName: parsed.data.lastName,
       phone: phones[0],
       phones,
+      phoneLabels: phoneEntries.labels,
       nationalId,
       cardNumbers,
+      cardLabels: cardEntries.labels,
       isAdmin: parsed.data.isAdmin,
       mustSetPassword: true,
       passwordHash: await hash(temp, 10),

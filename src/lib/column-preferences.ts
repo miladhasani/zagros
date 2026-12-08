@@ -5,11 +5,31 @@ export type ColumnMeta = {
   defaultHidden?: boolean;
 };
 
+export const PAGE_SIZES = [10, 20, 50, 100, 1000] as const;
+
+export type PageSize = (typeof PAGE_SIZES)[number];
+
 const TABLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const COLUMN_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function isTableId(value: string) {
   return TABLE_ID.test(value);
+}
+
+export function isPageSize(value: number): value is PageSize {
+  return (PAGE_SIZES as readonly number[]).includes(value);
+}
+
+export function pageSizeMapFromPreferences(preferences: unknown) {
+  const map: Record<string, PageSize> = {};
+  if (!preferences || typeof preferences !== "object" || Array.isArray(preferences)) return map;
+  const source = (preferences as Record<string, unknown>).pageSizes;
+  if (!source || typeof source !== "object" || Array.isArray(source)) return map;
+  for (const [id, value] of Object.entries(source)) {
+    if (!isTableId(id) || typeof value !== "number" || !isPageSize(value)) continue;
+    map[id] = value;
+  }
+  return map;
 }
 
 export function sanitizeStoredKeys(input: unknown) {

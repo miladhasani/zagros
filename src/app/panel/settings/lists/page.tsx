@@ -24,20 +24,32 @@ export default async function ListsPage() {
   await requireAdmin();
   await ensureExpenseCategories();
 
-  const categories = await prisma.expenseCategory.findMany({
-    orderBy: [{ isActive: "desc" }, { sortOrder: "asc" }, { name: "asc" }],
-    include: { _count: { select: { expenses: true } } },
-  });
+  const [categories, documentKinds] = await Promise.all([
+    prisma.expenseCategory.findMany({
+      orderBy: [{ isActive: "desc" }, { sortOrder: "asc" }, { name: "asc" }],
+      include: { _count: { select: { expenses: true } } },
+    }),
+    prisma.documentKind.findMany({
+      orderBy: [{ isActive: "desc" }, { sortOrder: "asc" }, { name: "asc" }],
+      include: { _count: { select: { documents: true } } },
+    }),
+  ]);
 
   return (
     <>
       <PageHeader
         title="فهرست‌ها"
-        description="مقادیر فهرست‌های کشویی شارژ و صندوق ذخیره را جداگانه تعریف کنید. تغییر نام، ارجاع رکوردهای قبلی را عوض نمی‌کند."
+        description="مقادیر فهرست‌های کشویی شارژ، صندوق ذخیره، و مدارک همکاران را جداگانه تعریف کنید. تغییر نام، ارجاع رکوردهای قبلی را عوض نمی‌کند."
       />
       <ListsBoard
         chargeCategories={toRows(categories.filter((row) => row.fund === "OPERATING"))}
         reserveCategories={toRows(categories.filter((row) => row.fund === "RESERVE"))}
+        documentKinds={documentKinds.map((row) => ({
+          id: row.id,
+          name: row.name,
+          isActive: row.isActive,
+          documentCount: row._count.documents,
+        }))}
       />
     </>
   );

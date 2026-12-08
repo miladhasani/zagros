@@ -702,6 +702,47 @@ body {
   width: auto;
 }
 
+.screen-page-off {
+  display: none;
+}
+
+@media print {
+  tr.screen-page-off {
+    display: table-row;
+  }
+}
+
+.content-grid td:is([data-col="cardNumber"], [data-col="phone"]) {
+  white-space: normal;
+  vertical-align: top;
+}
+
+.content-grid td:is([data-col="cardNumber"], [data-col="phone"]) .stacked-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: max-content;
+  max-width: 24rem;
+  white-space: normal;
+}
+
+.content-grid td:is([data-col="cardNumber"], [data-col="phone"]) .stacked-item {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.content-grid :is(th, td):not(:last-child).px-2 {
+  padding-inline-end: calc(0.5rem + 3px);
+}
+
+.content-grid :is(th, td):not(:last-child).px-3 {
+  padding-inline-end: calc(0.75rem + 3px);
+}
+
+.content-grid :is(th, td):not(:last-child).px-4 {
+  padding-inline-end: calc(1rem + 3px);
+}
+
 .content-grid .content-grid-search {
   display: grid;
   width: 100%;

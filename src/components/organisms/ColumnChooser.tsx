@@ -1,11 +1,13 @@
 "use client";
 
-import { saveTableColumnsAction } from "@/actions/preferences";
+import { saveTableColumnsAction, saveTablePageSizeAction } from "@/actions/preferences";
 import { Button, Icon } from "@/components/atoms";
 import {
   defaultVisibleKeys,
+  isPageSize,
   resolveVisible,
   type ColumnMeta,
+  type PageSize,
 } from "@/lib/column-preferences";
 import {
   createContext,
@@ -21,21 +23,29 @@ import {
 type ColumnPreferences = {
   map: Record<string, string[]>;
   setColumns: (tableId: string, keys: string[]) => void;
+  pageSizes: Record<string, PageSize>;
+  setPageSize: (tableId: string, size: PageSize) => void;
 };
 
 const ColumnPreferencesContext = createContext<ColumnPreferences | null>(null);
 
 export function ColumnPreferencesProvider({
   initial,
+  pageSizes: initialPageSizes,
   children,
 }: {
   initial: Record<string, string[]>;
+  pageSizes: Record<string, PageSize>;
   children: ReactNode;
 }) {
   const [map, setMap] = useState(initial);
+  const [pageSizes, setPageSizes] = useState(initialPageSizes);
   const initialKey = JSON.stringify(initial);
+  const pageSizeKey = JSON.stringify(initialPageSizes);
   const pending = useRef(new Map<string, string[]>());
   const timers = useRef(new Map<string, number>());
+  const pendingSizes = useRef(new Map<string, PageSize>());
+  const sizeTimers = useRef(new Map<string, number>());
 
   useEffect(() => {
     if (pending.current.size) return;
@@ -43,13 +53,24 @@ export function ColumnPreferencesProvider({
   }, [initialKey]);
 
   useEffect(() => {
+    if (pendingSizes.current.size) return;
+    setPageSizes(JSON.parse(pageSizeKey) as Record<string, PageSize>);
+  }, [pageSizeKey]);
+
+  useEffect(() => {
     const pendingKeys = pending.current;
     const timerIds = timers.current;
+    const pendingPageSizes = pendingSizes.current;
+    const pageTimers = sizeTimers.current;
     return () => {
       for (const timer of timerIds.values()) window.clearTimeout(timer);
       timerIds.clear();
       for (const [tableId, keys] of pendingKeys) void saveTableColumnsAction(tableId, keys);
       pendingKeys.clear();
+      for (const timer of pageTimers.values()) window.clearTimeout(timer);
+      pageTimers.clear();
+      for (const [tableId, size] of pendingPageSizes) void saveTablePageSizeAction(tableId, size);
+      pendingPageSizes.clear();
     };
   }, []);
 
@@ -69,7 +90,26 @@ export function ColumnPreferencesProvider({
     );
   }, []);
 
-  const value = useMemo(() => ({ map, setColumns }), [map, setColumns]);
+  const setPageSize = useCallback((tableId: string, size: PageSize) => {
+    setPageSizes((current) => ({ ...current, [tableId]: size }));
+    pendingSizes.current.set(tableId, size);
+    const existing = sizeTimers.current.get(tableId);
+    if (existing) window.clearTimeout(existing);
+    sizeTimers.current.set(
+      tableId,
+      window.setTimeout(() => {
+        sizeTimers.current.delete(tableId);
+        const next = pendingSizes.current.get(tableId);
+        pendingSizes.current.delete(tableId);
+        if (next) void saveTablePageSizeAction(tableId, next);
+      }, 300),
+    );
+  }, []);
+
+  const value = useMemo(
+    () => ({ map, setColumns, pageSizes, setPageSize }),
+    [map, setColumns, pageSizes, setPageSize],
+  );
   return <ColumnPreferencesContext.Provider value={value}>{children}</ColumnPreferencesContext.Provider>;
 }
 

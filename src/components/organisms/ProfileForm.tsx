@@ -19,15 +19,23 @@ export function ProfileForm({
   lastName,
   phone,
   phones,
+  phoneLabels,
   nationalId,
   cardNumbers,
+  cardLabels,
+  awaiting = false,
+  requestLines = [],
 }: {
   firstName: string;
   lastName: string;
   phone: string;
   phones: string[];
+  phoneLabels: Record<string, string>;
   nationalId: string | null;
   cardNumbers: string[];
+  cardLabels: Record<string, string>;
+  awaiting?: boolean;
+  requestLines?: { label: string; before: string; after: string }[];
 }) {
   const [state, action, pending] = useActionState(updateProfileAction, null);
   const [givenName, setGivenName] = useState(firstName);
@@ -91,6 +99,9 @@ export function ProfileForm({
               formatInput={(value) => faDigits(sanitizeMobileInput(value))}
               formatValue={(value) => faDigits(value)}
               normalize={normalizeMobileField}
+              noteName="phoneLabel"
+              notes={phoneLabels}
+              notePlaceholder="صاحب شماره"
             />
           </FormField>
         </div>
@@ -111,14 +122,35 @@ export function ProfileForm({
               formatInput={(value) => faDigits(sanitizeCardNumberInput(value))}
               formatValue={formatCardNumber}
               normalize={normalizeCardField}
+              noteName="cardLabel"
+              notes={cardLabels}
+              notePlaceholder="صاحب کارت"
             />
           </FormField>
         </div>
         {state && "error" in state && state.error ? (
           <p className="text-sm text-danger sm:col-span-2">{state.error}</p>
         ) : null}
-        {state && "ok" in state && state.ok ? (
+        {state && "cleared" in state && state.cleared ? (
+          <p className="text-sm text-success sm:col-span-2">درخواست در انتظار لغو شد و اطلاعات فعلی باقی ماند.</p>
+        ) : null}
+        {state && "ok" in state && state.ok && !("pending" in state && state.pending) && !("cleared" in state && state.cleared) ? (
           <p className="text-sm text-success sm:col-span-2">اطلاعات پروفایل ذخیره شد.</p>
+        ) : null}
+        {awaiting || (state && "pending" in state && state.pending) ? (
+          <div className="grid gap-2 rounded-[var(--radius-md)] border border-warning bg-warning-soft p-3 text-sm text-ink sm:col-span-2">
+            <p>تغییرات برای تأیید مدیرکل فرستاده شد. تا زمان تأیید، اطلاعات فعلی باقی می‌ماند.</p>
+            {requestLines.length ? (
+              <ul className="grid gap-1">
+                {requestLines.map((line) => (
+                  <li key={line.label}>
+                    <span className="font-medium">{line.label}: </span>
+                    از {line.before} به {line.after}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
         ) : null}
         <div className="sm:col-span-2">
           <Button type="submit" disabled={pending}>

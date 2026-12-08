@@ -7,6 +7,7 @@ import {
 } from "@prisma/client";
 import { moneyNumber } from "@/lib/format";
 import { currentJalali } from "@/lib/jalali";
+import { lateFineAmount, lateFineLabel, readLateFine } from "@/lib/late-fine";
 import { prisma } from "@/lib/prisma";
 
 function roundMoney(value: number) {
@@ -65,14 +66,19 @@ export async function generatePeriodCharges(periodId: string) {
   await ensureChargeCatalog();
   const units = await prisma.unit.findMany({ orderBy: { number: "asc" } });
   await prisma.unitCharge.deleteMany({ where: { periodId } });
+  const lateFines = await lateFinesForPeriod(period);
 
   if (period.fund === FundType.RESERVE) {
-    const [reserve, storages] = await Promise.all([
+    const [reserve, storages, reserveLevies] = await Promise.all([
       prisma.chargeItem.findFirst({
         where: { kind: ChargeKind.RESERVE, isActive: true },
       }),
       prisma.buildingAmenity.findMany({
         where: { type: AmenityType.STORAGE, unitId: { not: null } },
+      }),
+      prisma.occasionalLevy.findMany({
+        where: { periodId, catalogItem: { kind: ChargeKind.OCCASIONAL } },
+        include: { catalogItem: true },
       }),
     ]);
     const amount = reserve ? roundMoney(moneyNumber(reserve.amount)) : 0;
@@ -87,6 +93,15 @@ export async function generatePeriodCharges(periodId: string) {
           amount: roundMoney(moneyNumber(amenity.monthlyFee)),
         });
       }
+      for (const levy of reserveLevies.filter((row) => row.unitId === unit.id)) {
+        lines.push({
+          chargeItemId: levy.catalogItemId,
+          label: oneTimeExpenseLabel(levy.catalogItem.name, levy.note),
+          amount: roundMoney(moneyNumber(levy.amount)),
+        });
+      }
+      const reserveFine = lateFines.get(unit.id);
+      if (reserveFine) lines.push(reserveFine);
       const total = lines.reduce((sum, line) => sum + line.amount, 0);
       await prisma.unitCharge.create({
         data: {
@@ -162,13 +177,16 @@ export async function generatePeriodCharges(periodId: string) {
       const base =
         levy.catalogItem.kind === ChargeKind.FINE
           ? `جریمه — ${levy.catalogItem.name}`
-          : levy.catalogItem.name;
+          : oneTimeExpenseLabel(levy.catalogItem.name, null);
       lines.push({
         chargeItemId: levy.catalogItemId,
         label: levy.note ? `${base} — ${levy.note}` : base,
         amount: roundMoney(moneyNumber(levy.amount)),
       });
     }
+
+    const operatingFine = lateFines.get(unit.id);
+    if (operatingFine) lines.push(operatingFine);
 
     const total = lines.reduce((sum, line) => sum + line.amount, 0);
     await prisma.unitCharge.create({
@@ -180,6 +198,146 @@ export async function generatePeriodCharges(periodId: string) {
       },
     });
   }
+}
+
+async function lateFinesForPeriod(period: {
+  fund: FundType;
+  jalaliYear: number;
+  jalaliMonth: number;
+}) {
+  const fines = new Map<string, { label: string; amount: number }>();
+  const building = await prisma.building.findFirst({ select: { settings: true } });
+  const rule =
+    period.fund === FundType.RESERVE
+      ? readLateFine(building?.settings).reserve
+      : readLateFine(building?.settings).operating;
+  if (!rule.enabled) return fines;
+
+  const [charges, payments] = await Promise.all([
+    prisma.unitCharge.findMany({
+      where: {
+        period: {
+          fund: period.fund,
+          status: { in: [PeriodStatus.ISSUED, PeriodStatus.CLOSED] },
+          OR: [
+            { jalaliYear: { lt: period.jalaliYear } },
+            { jalaliYear: period.jalaliYear, jalaliMonth: { lt: period.jalaliMonth } },
+          ],
+        },
+      },
+      select: {
+        unitId: true,
+        total: true,
+        period: { select: { jalaliYear: true, jalaliMonth: true } },
+      },
+    }),
+    prisma.payment.findMany({
+      where: { fund: period.fund },
+      select: { unitId: true, amount: true },
+    }),
+  ]);
+
+  const byUnit = new Map<string, { charges: { year: number; month: number; amount: number }[]; paid: number }>();
+  for (const charge of charges) {
+    const row = byUnit.get(charge.unitId) ?? { charges: [], paid: 0 };
+    row.charges.push({
+      year: charge.period.jalaliYear,
+      month: charge.period.jalaliMonth,
+      amount: moneyNumber(charge.total),
+    });
+    byUnit.set(charge.unitId, row);
+  }
+  for (const payment of payments) {
+    const row = byUnit.get(payment.unitId) ?? { charges: [], paid: 0 };
+    row.paid += moneyNumber(payment.amount);
+    byUnit.set(payment.unitId, row);
+  }
+
+  const asOf = { year: period.jalaliYear, month: period.jalaliMonth };
+  const label = lateFineLabel(rule.percent);
+  for (const [unitId, row] of byUnit) {
+    const amount = lateFineAmount({ rule, charges: row.charges, paid: row.paid, asOf });
+    if (amount > 0) fines.set(unitId, { label, amount });
+  }
+  return fines;
+}
+
+export function oneTimeExpenseLabel(name: string, note: string | null) {
+  return note ? `${name} — ${note}` : name;
+}
+
+/** Adds a one-time expense onto one unit for this period only. Draft periods are rebuilt; issued periods gain a single line. */
+export async function applyOneTimeExpenseToPeriod(input: {
+  periodId: string;
+  unitId: string;
+  chargeItemId: string;
+  label: string;
+  amount: number;
+}) {
+  const period = await prisma.billingPeriod.findUnique({ where: { id: input.periodId } });
+  if (!period) throw new Error("دوره یافت نشد");
+  if (period.status === PeriodStatus.CLOSED) throw new Error("ماه بسته شده است");
+  if (period.status === PeriodStatus.DRAFT) {
+    await generatePeriodCharges(input.periodId);
+    return;
+  }
+
+  const amount = roundMoney(input.amount);
+  const charge = await prisma.unitCharge.findUnique({
+    where: { unitId_periodId: { unitId: input.unitId, periodId: input.periodId } },
+    include: { lines: true },
+  });
+  if (!charge) {
+    await prisma.unitCharge.create({
+      data: {
+        unitId: input.unitId,
+        periodId: input.periodId,
+        total: amount,
+        lines: {
+          create: [{ chargeItemId: input.chargeItemId, label: input.label, amount }],
+        },
+      },
+    });
+    return;
+  }
+  await prisma.unitChargeLine.create({
+    data: {
+      unitChargeId: charge.id,
+      chargeItemId: input.chargeItemId,
+      label: input.label,
+      amount,
+    },
+  });
+  const total = roundMoney(
+    charge.lines.reduce((sum, line) => sum + moneyNumber(line.amount), 0) + amount,
+  );
+  await prisma.unitCharge.update({ where: { id: charge.id }, data: { total } });
+}
+
+/** Drops a one-time expense from the period it was posted to. The levy row must already be gone. */
+export async function removeOneTimeExpenseFromPeriod(input: {
+  periodId: string;
+  unitId: string;
+  chargeItemId: string;
+}) {
+  const period = await prisma.billingPeriod.findUnique({ where: { id: input.periodId } });
+  if (!period || period.status === PeriodStatus.CLOSED) return;
+  if (period.status === PeriodStatus.DRAFT) {
+    await generatePeriodCharges(input.periodId);
+    return;
+  }
+  const charge = await prisma.unitCharge.findUnique({
+    where: { unitId_periodId: { unitId: input.unitId, periodId: input.periodId } },
+    include: { lines: true },
+  });
+  if (!charge) return;
+  const kept = charge.lines.filter((line) => line.chargeItemId !== input.chargeItemId);
+  if (kept.length === charge.lines.length) return;
+  await prisma.unitChargeLine.deleteMany({
+    where: { unitChargeId: charge.id, chargeItemId: input.chargeItemId },
+  });
+  const total = roundMoney(kept.reduce((sum, line) => sum + moneyNumber(line.amount), 0));
+  await prisma.unitCharge.update({ where: { id: charge.id }, data: { total } });
 }
 
 export function monthHasEnded(
@@ -248,7 +406,7 @@ export const AMENITY_TYPE_LABEL: Record<AmenityType, string> = {
 export const CHARGE_KIND_LABEL: Record<ChargeKind, string> = {
   GENERAL: "شارژ عمومی",
   RESERVE: "صندوق مالکین",
-  OCCASIONAL: "شارژ موردی",
+  OCCASIONAL: "هزینه یک‌باره",
   FINE: "جریمه",
 };
 

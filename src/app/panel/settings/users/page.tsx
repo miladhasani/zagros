@@ -3,6 +3,7 @@ import { UsersBoard } from "@/components/organisms/UsersBoard";
 import type { UserFormValue } from "@/components/organisms/UserForms";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
+import { readLabelMap } from "@/lib/user";
 
 export default async function UsersPage() {
   await requireAdmin();
@@ -20,8 +21,10 @@ export default async function UsersPage() {
     lastName: user.lastName,
     phone: user.phone,
     phones: user.phones,
+    phoneLabels: readLabelMap(user.phoneLabels),
     nationalId: user.nationalId,
     cardNumbers: user.cardNumbers,
+    cardLabels: readLabelMap(user.cardLabels),
     isAdmin: user.isAdmin,
     isSuperAdmin: user.isSuperAdmin,
     isActive: user.isActive,

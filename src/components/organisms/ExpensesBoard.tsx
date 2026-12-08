@@ -4,6 +4,7 @@ import { createExpenseAction, deleteExpenseAction, loadExpenseLog, updateExpense
 import { Button, DatePicker, DateSpan, IconAction, Input, MoneyInput, Select, Textarea } from "@/components/atoms";
 import { AddButton, FormField, Modal } from "@/components/molecules";
 import { ColumnChooser, useColumnVisibility } from "@/components/organisms/ColumnChooser";
+import { GridPager, rowOnPage, useGridPage } from "@/components/organisms/GridPager";
 import { ColumnSearchRow, columnNodeText, filterByColumns, useColumnFilters } from "@/components/organisms/ColumnSearch";
 import { expenseBasePath } from "@/lib/expenses";
 import { cn } from "@/lib/cn";
@@ -352,6 +353,8 @@ function ExpenseReport({
       ),
     [expenses, shown, queries, currency],
   );
+  const queryKey = shown.map((column) => queries[column.key] ?? "").join("\u0001");
+  const paging = useGridPage(`expenses-${fund.toLowerCase()}`, shownRows.length, queryKey);
   const footerAmount = filtering
     ? shownRows.reduce((sum, row) => sum + parseMoneyInput(row.amount), 0)
     : total;
@@ -412,8 +415,8 @@ function ExpenseReport({
                     </td>
                   </tr>
                 )}
-                {shownRows.map((row) => (
-                  <tr key={row.id} className="border-t border-border">
+                {shownRows.map((row, index) => (
+                  <tr key={row.id} className={cn("border-t border-border", rowOnPage(index, paging.start, paging.end))}>
                     {shown.map((column) => (
                       <td
                         key={column.key}
@@ -457,6 +460,7 @@ function ExpenseReport({
               </tfoot>
             </table>
           </div>
+          <GridPager {...paging} />
         </div>
       ) : (
         <p className="rounded-[var(--radius-lg)] border border-dashed border-border-strong bg-surface-muted px-6 py-12 text-center text-ink-muted">

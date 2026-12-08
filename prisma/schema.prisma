@@ -55,10 +55,79 @@ enum PeriodStatus {
   CLOSED
 }
 
+enum ResidentFeedbackStatus {
+  OPEN
+  ANSWERED
+}
+
+enum PollStatus {
+  OPEN
+  CLOSED
+}
+
 enum PaymentMethod {
   BANK_TRANSFER
   CASH
   OTHER
+}
+
+model ResidentFeedback {
+  id         String                 @id @default(cuid())
+  authorId   String
+  subject    String
+  body       String
+  status     ResidentFeedbackStatus @default(OPEN)
+  reply      String                 @default("")
+  repliedAt  DateTime?
+  reviewerId String?
+  createdAt  DateTime               @default(now())
+  updatedAt  DateTime               @updatedAt
+  author     User                   @relation("FeedbackAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  reviewer   User?                  @relation("FeedbackReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([authorId, createdAt])
+}
+
+model Poll {
+  id          String     @id @default(cuid())
+  question    String
+  description String     @default("")
+  status      PollStatus @default(OPEN)
+  createdById String
+  closedAt    DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  createdBy   User       @relation("PollAuthor", fields: [createdById], references: [id], onDelete: Cascade)
+  options     PollOption[]
+  votes       PollVote[]
+
+  @@index([status, createdAt])
+}
+
+model PollOption {
+  id        String     @id @default(cuid())
+  pollId    String
+  label     String
+  sortOrder Int        @default(0)
+  poll      Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes     PollVote[]
+
+  @@index([pollId, sortOrder])
+}
+
+model PollVote {
+  id        String     @id @default(cuid())
+  pollId    String
+  optionId  String
+  voterId   String
+  createdAt DateTime   @default(now())
+  poll      Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option    PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  voter     User       @relation(fields: [voterId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, voterId])
+  @@index([optionId])
 }
 
 model Building {
@@ -78,8 +147,10 @@ model User {
   lastName        String
   phone           String         @unique
   phones          String[]       @default([])
+  phoneLabels     Json           @default("{}")
   nationalId      String?        @unique
   cardNumbers     String[]       @default([])
+  cardLabels      Json           @default("{}")
   passwordHash    String
   mustSetPassword Boolean        @default(true)
   isActive        Boolean        @default(true)
@@ -92,8 +163,13 @@ model User {
   unitRoles       UserUnitRole[]
   payments        Payment[]      @relation("RecordedBy")
   auditLogs       AuditLog[]
-  documents       Document[]
-  expenses        BuildingExpense[]
+  documents         Document[]
+  expenses          BuildingExpense[]
+  pendingChanges    PendingChange[]
+  feedbackAuthored  ResidentFeedback[] @relation("FeedbackAuthor")
+  feedbackReviewed  ResidentFeedback[] @relation("FeedbackReviewer")
+  pollsCreated      Poll[]              @relation("PollAuthor")
+  pollVotes         PollVote[]
 }
 
 model Unit {
@@ -310,6 +386,59 @@ model BuildingExpense {
   recordedBy        User            @relation(fields: [recordedById], references: [id])
 
   @@index([fund, jalaliYear, jalaliMonth])
+}
+
+model Personnel {
+  id              String               @id @default(cuid())
+  firstName       String               @default("")
+  lastName        String               @default("")
+  birthday        DateTime?
+  nationalId      String               @default("")
+  insuranceNumber String               @default("")
+  phone1          String               @default("")
+  phone2          String               @default("")
+  address         String               @default("")
+  cardNumber      String               @default("")
+  iban            String               @default("")
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  documents       PersonnelDocument[]
+}
+
+model DocumentKind {
+  id        String               @id @default(cuid())
+  name      String               @unique
+  sortOrder Int                  @default(0)
+  isActive  Boolean              @default(true)
+  documents PersonnelDocument[]
+}
+
+model PersonnelDocument {
+  id          String        @id @default(cuid())
+  personnelId String
+  kindId      String?
+  filePath    String
+  fileName    String
+  createdAt   DateTime      @default(now())
+  personnel   Personnel     @relation(fields: [personnelId], references: [id], onDelete: Cascade)
+  kind        DocumentKind? @relation(fields: [kindId], references: [id], onDelete: SetNull)
+
+  @@index([personnelId])
+}
+
+model PendingChange {
+  id        String   @id @default(cuid())
+  actorId   String
+  entity    String
+  entityId  String
+  kind      String
+  payload   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  actor     User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@unique([entity, entityId, kind])
+  @@index([kind, createdAt])
 }
 
 model AuditLog {

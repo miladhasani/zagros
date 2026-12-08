@@ -50,7 +50,7 @@ export function hasAnyRole(access: Access, allowed: AppRole[]) {
 }
 
 export function canSeeReserve(access: Access) {
-  return access.isStaff || access.roles.has("OWNER");
+  return access.isStaff || access.roles.has("OWNER") || access.roles.has("TENANT");
 }
 
 export function scopedUnitIds(access: Access) {

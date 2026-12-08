@@ -85,7 +85,7 @@ export function PeriodPayments({
           issuedTotal == null
             ? undefined
             : {
-                unit: (
+                actions: (
                   <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
                     <span className="font-normal text-ink-muted">جمع صورتحساب</span>
                     <span className="tabular-nums">{faMoney(issuedTotal, currency)}</span>

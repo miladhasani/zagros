@@ -4,8 +4,18 @@ import { revalidatePath } from "next/cache";
 import { AmenityType, ChargeKind, ExpenseKind, FundType, PeriodStatus } from "@prisma/client";
 import { z } from "zod";
 import { writeAudit } from "@/lib/audit";
-import { ensureChargeCatalog, generatePeriodCharges } from "@/lib/billing";
+import { parseCommonBills, parsePaymentAccount } from "@/lib/building-accounts";
+import {
+  applyOneTimeExpenseToPeriod,
+  ensureChargeCatalog,
+  generatePeriodCharges,
+  oneTimeExpenseLabel,
+  removeOneTimeExpenseFromPeriod,
+} from "@/lib/billing";
 import { parseMoneyInput } from "@/lib/format";
+import { currentJalali } from "@/lib/jalali";
+import { type LateFineRule } from "@/lib/late-fine";
+import { toLatinDigits } from "@/lib/phone";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
 
@@ -21,6 +31,10 @@ function revalidateCharges() {
   revalidatePath("/panel/settings/charges");
   revalidatePath("/panel/charges");
   revalidatePath("/panel/reserve");
+  revalidatePath("/panel/debts");
+  revalidatePath("/panel/unit/report");
+  revalidatePath("/panel/billing");
+  revalidatePath("/panel/billing/reserve");
 }
 
 export async function saveGeneralExpensesAction(_: unknown, formData: FormData) {
@@ -192,6 +206,104 @@ export async function applyOccasionalLevyAction(_: unknown, formData: FormData) 
   return { ok: true };
 }
 
+export async function createOneTimeExpenseAction(_: unknown, formData: FormData) {
+  const actor = await requireAdmin();
+  const name = String(formData.get("name") ?? "").trim();
+  const unitId = String(formData.get("unitId") ?? "");
+  const fundRaw = String(formData.get("fund") ?? "");
+  const amount = parseMoneyInput(String(formData.get("amount") ?? "0"));
+  const note = String(formData.get("note") ?? "").trim() || null;
+  if (!name) return { error: "نام هزینه را وارد کنید" };
+  if (!unitId) return { error: "واحد را انتخاب کنید" };
+  if (fundRaw !== FundType.OPERATING && fundRaw !== FundType.RESERVE) {
+    return { error: "مقصد هزینه را انتخاب کنید" };
+  }
+  if (amount <= 0) return { error: "مبلغ را وارد کنید" };
+
+  const fund = fundRaw;
+  const now = currentJalali();
+  const period = await prisma.billingPeriod.findUnique({
+    where: {
+      jalaliYear_jalaliMonth_fund: { jalaliYear: now.year, jalaliMonth: now.month, fund },
+    },
+  });
+  if (!period) return { error: "برای ماه جاری هنوز دوره‌ای ساخته نشده" };
+  if (period.status === PeriodStatus.CLOSED) return { error: "ماه جاری بسته شده است" };
+
+  const unit = await prisma.unit.findUnique({ where: { id: unitId }, select: { id: true } });
+  if (!unit) return { error: "واحد یافت نشد" };
+
+  const item = await prisma.chargeItem.create({
+    data: {
+      name,
+      kind: ChargeKind.OCCASIONAL,
+      fund,
+      method: "FIXED",
+      amount,
+      appliesTo: "ALL",
+      sortOrder: 20,
+      isActive: false,
+    },
+  });
+  const levy = await prisma.occasionalLevy.create({
+    data: {
+      catalogItemId: item.id,
+      unitId,
+      periodId: period.id,
+      amount,
+      note,
+    },
+  });
+  try {
+    await applyOneTimeExpenseToPeriod({
+      periodId: period.id,
+      unitId,
+      chargeItemId: item.id,
+      label: oneTimeExpenseLabel(name, note),
+      amount,
+    });
+  } catch (error) {
+    await prisma.occasionalLevy.delete({ where: { id: levy.id } });
+    await prisma.chargeItem.delete({ where: { id: item.id } });
+    const message = error instanceof Error ? error.message : "ثبت هزینه انجام نشد";
+    return { error: message };
+  }
+
+  await writeAudit({
+    actorId: actor.id,
+    action: "create",
+    entity: "OccasionalLevy",
+    entityId: levy.id,
+    after: { unitId, fund, name, amount, periodId: period.id },
+  });
+  revalidateCharges();
+  return { ok: true };
+}
+
+export async function deleteOneTimeExpenseAction(id: string) {
+  const actor = await requireAdmin();
+  const levy = await prisma.occasionalLevy.findUnique({
+    where: { id },
+    include: { period: true, catalogItem: true },
+  });
+  if (!levy || levy.catalogItem.kind !== ChargeKind.OCCASIONAL) return { error: "مورد یافت نشد" };
+  if (levy.period.status === PeriodStatus.CLOSED) {
+    return { error: "ماه بسته شده و این هزینه حذف نمی‌شود" };
+  }
+
+  const { periodId, unitId, catalogItemId } = levy;
+  await prisma.occasionalLevy.delete({ where: { id } });
+  await removeOneTimeExpenseFromPeriod({ periodId, unitId, chargeItemId: catalogItemId });
+  const stillUsed = await prisma.occasionalLevy.count({ where: { catalogItemId } });
+  if (stillUsed === 0) {
+    await prisma.unitChargeLine.deleteMany({ where: { chargeItemId: catalogItemId } });
+    await prisma.chargeItem.delete({ where: { id: catalogItemId } });
+  }
+  await writeAudit({ actorId: actor.id, action: "delete", entity: "OccasionalLevy", entityId: id });
+  revalidateCharges();
+  return { ok: true };
+}
+
 export async function deleteOccasionalLevyAction(id: string) {
   const actor = await requireAdmin();
   const levy = await prisma.occasionalLevy.findUnique({
@@ -254,6 +366,52 @@ export async function deleteAmenityAction(id: string) {
   await prisma.buildingAmenity.delete({ where: { id } });
   await writeAudit({ actorId: actor.id, action: "delete", entity: "BuildingAmenity", entityId: id });
   revalidateCharges();
+  return { ok: true };
+}
+
+function readLateFineRule(formData: FormData, prefix: string, label: string): LateFineRule | { error: string } {
+  const months = Number(toLatinDigits(String(formData.get(`${prefix}Months`) ?? "")).replace(/\D/g, ""));
+  const percentRaw = toLatinDigits(String(formData.get(`${prefix}Percent`) ?? "")).replace(/[^\d.]/g, "");
+  const percent = Number(percentRaw);
+  if (!Number.isInteger(months) || months < 1 || months > 36) {
+    return { error: `${label}: تعداد ماه باید بین ۱ و ۳۶ باشد` };
+  }
+  if (!Number.isFinite(percent) || percent <= 0 || percent > 100) {
+    return { error: `${label}: درصد جریمه باید بیشتر از صفر و حداکثر ۱۰۰ باشد` };
+  }
+  return {
+    enabled: formData.get(`${prefix}Enabled`) === "on",
+    months,
+    percent: Math.round(percent * 100) / 100,
+  };
+}
+
+export async function saveLateFineAction(_: unknown, formData: FormData) {
+  const actor = await requireAdmin();
+  const operating = readLateFineRule(formData, "operating", "شارژ");
+  if ("error" in operating) return operating;
+  const reserve = readLateFineRule(formData, "reserve", "صندوق ذخیره");
+  if ("error" in reserve) return reserve;
+
+  const building = await prisma.building.findFirst();
+  if (!building) return { error: "ساختمان یافت نشد" };
+  const settings = {
+    ...(building.settings && typeof building.settings === "object" && !Array.isArray(building.settings)
+      ? building.settings
+      : {}),
+    lateFine: { operating, reserve },
+  };
+  await prisma.building.update({ where: { id: building.id }, data: { settings } });
+  await writeAudit({
+    actorId: actor.id,
+    action: "update",
+    entity: "Building",
+    entityId: building.id,
+    after: { lateFine: settings.lateFine },
+  });
+  revalidateCharges();
+  revalidatePath("/panel/billing");
+  revalidatePath("/panel/billing/reserve");
   return { ok: true };
 }
 
@@ -342,16 +500,53 @@ export async function updateBuildingAction(_: unknown, formData: FormData) {
   if (!actor.isSuperAdmin) return { error: "فقط مدیرکل می‌تواند تنظیمات ساختمان را تغییر دهد" };
   const building = await prisma.building.findFirst();
   if (!building) return { error: "ساختمان یافت نشد" };
+
+  const operating = parsePaymentAccount(formData, "operating");
+  if (operating.error) return { error: `واریز شارژ: ${operating.error}` };
+  const reserve = parsePaymentAccount(formData, "reserve");
+  if (reserve.error) return { error: `واریز صندوق ذخیره: ${reserve.error}` };
+  const bills = parseCommonBills(formData);
+  if (bills.error) return { error: bills.error };
+
+  const settings = {
+    ...(building.settings && typeof building.settings === "object" && !Array.isArray(building.settings) ? building.settings : {}),
+    paymentAccounts: {
+      operating: operating.account,
+      reserve: reserve.account,
+    },
+    commonBills: bills.bills,
+  };
+
   await prisma.building.update({
     where: { id: building.id },
     data: {
       name: String(formData.get("name") ?? "").trim() || building.name,
       address: String(formData.get("address") ?? "").trim() || null,
       currency: String(formData.get("currency") ?? "تومان").trim() || "تومان",
+      settings,
     },
   });
-  await writeAudit({ actorId: actor.id, action: "update", entity: "Building", entityId: building.id });
+  await writeAudit({
+    actorId: actor.id,
+    action: "update",
+    entity: "Building",
+    entityId: building.id,
+    after: {
+      operating: accountAudit(operating.account),
+      reserve: accountAudit(reserve.account),
+      commonBills: bills.bills,
+    },
+  });
   revalidatePath("/");
   revalidatePath("/panel/settings/building");
   return { ok: true };
+}
+
+function accountAudit(account: { cardNumber: string; expire: string; iban: string; cvv2: string }) {
+  return {
+    cardNumber: account.cardNumber,
+    expire: account.expire,
+    iban: account.iban,
+    cvv2Set: Boolean(account.cvv2),
+  };
 }

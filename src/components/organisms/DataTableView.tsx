@@ -7,6 +7,7 @@ import {
   filterByColumns,
   useColumnFilters,
 } from "@/components/organisms/ColumnSearch";
+import { GridPager, rowOnPage, useGridPage } from "@/components/organisms/GridPager";
 import type { ColumnMeta } from "@/lib/column-preferences";
 import { cn } from "@/lib/cn";
 import { StaggerList } from "@/motion";
@@ -51,6 +52,8 @@ export function DataTableView({
     () => filterByColumns(rows, shown, queries, (row, column) => row.text[column.key] ?? ""),
     [rows, shown, queries],
   );
+  const queryKey = shown.map((column) => queries[column.key] ?? "").join("\u0001");
+  const paging = useGridPage(id, filtered.length, queryKey);
 
   return (
     <ColumnFrame id={id} columns={columns.map((column) => column.meta)}>
@@ -80,8 +83,8 @@ export function DataTableView({
                   </td>
                 </tr>
               )}
-              {filtered.map((row) => (
-                <tr key={row.id} className="border-t border-border hover:bg-surface-muted/80">
+              {filtered.map((row, index) => (
+                <tr key={row.id} className={cn("border-t border-border hover:bg-surface-muted/80", rowOnPage(index, paging.start, paging.end))}>
                   {shown.map((col) => (
                     <td
                       key={col.key}
@@ -107,10 +110,11 @@ export function DataTableView({
                     </td>
                   ))}
                 </tr>
-              </tfoot>
-            ) : null}
-          </table>
+            </tfoot>
+          ) : null}
+        </table>
         </div>
+        <GridPager {...paging} />
       </div>
 
       <StaggerList className="grid gap-3 md:hidden">
@@ -119,8 +123,8 @@ export function DataTableView({
             {rows.length ? "موردی با این جستجو پیدا نشد." : emptyTitle}
           </p>
         )}
-        {filtered.map((row) => (
-          <div key={row.id} className="rounded-[var(--radius-lg)] border border-border bg-surface p-4 shadow-sm">
+        {filtered.map((row, index) => (
+          <div key={row.id} className={cn("rounded-[var(--radius-lg)] border border-border bg-surface p-4 shadow-sm", rowOnPage(index, paging.start, paging.end))}>
             <div className="mb-3 font-semibold text-ink">{row.title}</div>
             <dl className="grid gap-2">
               {shown
@@ -135,6 +139,11 @@ export function DataTableView({
           </div>
         ))}
       </StaggerList>
+      {paging.total ? (
+        <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface md:hidden print:hidden">
+          <GridPager {...paging} />
+        </div>
+      ) : null}
       {footer ? (
         <div className="rounded-[var(--radius-lg)] border border-border bg-surface-muted p-4 text-sm font-medium md:hidden">
           <div className="grid gap-2">

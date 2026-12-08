@@ -6,12 +6,21 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { writeAudit } from "@/lib/audit";
 import { auth } from "@/lib/auth";
-import { toLatinDigits } from "@/lib/phone";
+import { normalizeIranianMobile, toLatinDigits } from "@/lib/phone";
 import { prisma } from "@/lib/prisma";
 import {
-  collectCardNumbers,
-  collectMobiles,
+  PROFILE_ENTITY,
+  PROFILE_KIND,
+  commitProfile,
+  profileAvailabilityError,
+  profilePayloadFromUser,
+  sameProfile,
+  type ProfilePayload,
+} from "@/lib/profile-change";
+import {
+  collectLabeledValues,
   isValidNationalId,
+  normalizeCardField,
   normalizeNationalId,
 } from "@/lib/user";
 import { getSessionUser } from "@/lib/session";
@@ -95,68 +104,87 @@ export async function updateProfileAction(_: unknown, formData: FormData) {
     return { error: parsed.error.issues[0]?.message ?? "داده نامعتبر است" };
   }
 
-  const phones = collectMobiles(formData);
+  const phoneEntries = collectLabeledValues(formData, "phone", "phoneLabel", (raw) => normalizeIranianMobile(raw) ?? "");
+  const cardEntries = collectLabeledValues(formData, "cardNumber", "cardLabel", normalizeCardField);
+  const phones = phoneEntries.values;
   if (!phones.length) return { error: "حداقل یک شماره موبایل لازم است" };
-  const cardNumbers = collectCardNumbers(formData);
+  const cardNumbers = cardEntries.values;
 
   const nationalId = normalizeNationalId(parsed.data.nationalId ?? "");
   if (nationalId && !isValidNationalId(nationalId)) {
     return { error: "کد ملی معتبر نیست" };
   }
 
-  const taken = await prisma.user.findFirst({
-    where: {
-      OR: [{ phone: { in: phones } }, { phones: { hasSome: phones } }],
-      NOT: { id: user.id },
-    },
-    select: { id: true },
-  });
-  if (taken) return { error: "این شماره موبایل قبلاً ثبت شده است" };
+  const next: ProfilePayload = {
+    firstName: parsed.data.firstName,
+    lastName: parsed.data.lastName,
+    phone: phones[0],
+    phones,
+    phoneLabels: phoneEntries.labels,
+    nationalId,
+    cardNumbers,
+    cardLabels: cardEntries.labels,
+  };
+  const availabilityError = await profileAvailabilityError(next, user.id);
+  if (availabilityError) return { error: availabilityError };
 
-  if (nationalId) {
-    const takenNationalId = await prisma.user.findFirst({
-      where: { nationalId, NOT: { id: user.id } },
-      select: { id: true },
-    });
-    if (takenNationalId) return { error: "این کد ملی قبلاً ثبت شده است" };
+  const current = profilePayloadFromUser(user);
+  if (sameProfile(current, next)) {
+    let cleared = false;
+    if (!user.isSuperAdmin) {
+      const removed = await prisma.pendingChange.deleteMany({
+        where: { entity: PROFILE_ENTITY, entityId: user.id, kind: PROFILE_KIND },
+      });
+      cleared = removed.count > 0;
+    }
+    revalidateProfile();
+    return { ok: true, cleared };
   }
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      firstName: parsed.data.firstName,
-      lastName: parsed.data.lastName,
-      phone: phones[0],
-      phones,
-      nationalId,
-      cardNumbers,
-    },
-  });
+  if (!user.isSuperAdmin) {
+    await prisma.pendingChange.upsert({
+      where: {
+        entity_entityId_kind: { entity: PROFILE_ENTITY, entityId: user.id, kind: PROFILE_KIND },
+      },
+      update: { payload: next, actorId: user.id },
+      create: {
+        actorId: user.id,
+        entity: PROFILE_ENTITY,
+        entityId: user.id,
+        kind: PROFILE_KIND,
+        payload: next,
+      },
+    });
+    await writeAudit({
+      actorId: user.id,
+      action: "request_profile",
+      entity: "User",
+      entityId: user.id,
+      before: current,
+      after: next,
+    });
+    revalidateProfile();
+    return { ok: true, pending: true };
+  }
+
+  await commitProfile(user.id, next);
   await writeAudit({
     actorId: user.id,
     action: "update_profile",
     entity: "User",
     entityId: user.id,
-    before: {
-      firstName: user.firstName,
-      lastName: user.lastName,
-      phone: user.phone,
-      phones: user.phones,
-      nationalId: user.nationalId,
-      cardNumbers: user.cardNumbers,
-    },
-    after: {
-      firstName: parsed.data.firstName,
-      lastName: parsed.data.lastName,
-      phone: phones[0],
-      phones,
-      nationalId,
-      cardNumbers,
-    },
+    before: current,
+    after: next,
   });
-  revalidatePath("/panel/account/profile");
-  revalidatePath("/panel");
+  revalidateProfile();
   return { ok: true };
+}
+
+function revalidateProfile() {
+  revalidatePath("/panel", "layout");
+  revalidatePath("/panel/account/profile");
+  revalidatePath("/panel/settings/approvals");
+  revalidatePath("/panel/settings/users");
 }
 
 export async function signOutAction() {

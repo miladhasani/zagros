@@ -17,8 +17,10 @@ export type UserFormValue = {
   lastName: string;
   phone: string;
   phones: string[];
+  phoneLabels: Record<string, string>;
   nationalId: string | null;
   cardNumbers: string[];
+  cardLabels: Record<string, string>;
   isAdmin: boolean;
   isSuperAdmin: boolean;
   isActive: boolean;
@@ -96,6 +98,9 @@ export function UserForm({
               formatInput={(value) => faDigits(sanitizeMobileInput(value))}
               formatValue={(value) => faDigits(value)}
               normalize={normalizeMobileField}
+              noteName="phoneLabel"
+              notes={user?.phoneLabels}
+              notePlaceholder="صاحب شماره"
             />
           </FormField>
         </div>
@@ -116,6 +121,9 @@ export function UserForm({
               formatInput={(value) => faDigits(sanitizeCardNumberInput(value))}
               formatValue={formatCardNumber}
               normalize={normalizeCardField}
+              noteName="cardLabel"
+              notes={user?.cardLabels}
+              notePlaceholder="صاحب کارت"
             />
           </FormField>
         </div>

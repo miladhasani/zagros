@@ -11,9 +11,20 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-function isActive(pathname: string, href?: string) {
-  if (!href) return false;
+function collectHrefs(items: MenuItem[]): string[] {
+  return items.flatMap((item) => [
+    ...(item.href ? [item.href] : []),
+    ...(item.children ? collectHrefs(item.children) : []),
+  ]);
+}
+
+function matchesHref(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function isActive(pathname: string, href: string | undefined, hrefs: string[]) {
+  if (!href || !matchesHref(pathname, href)) return false;
+  return !hrefs.some((other) => other.length > href.length && matchesHref(pathname, other));
 }
 
 function IconTip({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
@@ -67,14 +78,16 @@ function IconTip({ label, className, children }: { label: string; className?: st
 function NavLeaf({
   item,
   collapsed,
+  hrefs,
   onNavigate,
 }: {
   item: MenuItem;
   collapsed: boolean;
+  hrefs: string[];
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const active = isActive(pathname, item.href);
+  const active = isActive(pathname, item.href, hrefs);
   const link = (
     <Link
       href={item.href ?? "#"}
@@ -102,23 +115,25 @@ function NavLeaf({
 function NavGroup({
   item,
   collapsed,
+  hrefs,
   onNavigate,
 }: {
   item: MenuItem;
   collapsed: boolean;
+  hrefs: string[];
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const childActive = item.children?.some((child) => isActive(pathname, child.href));
+  const childActive = item.children?.some((child) => isActive(pathname, child.href, hrefs));
   const [open, setOpen] = useState(Boolean(childActive));
 
-  if (!item.children?.length) return <NavLeaf item={item} collapsed={collapsed} onNavigate={onNavigate} />;
+  if (!item.children?.length) return <NavLeaf item={item} collapsed={collapsed} hrefs={hrefs} onNavigate={onNavigate} />;
 
   if (collapsed) {
     return (
       <div className="grid gap-1">
         {item.children.map((child) => (
-          <NavLeaf key={child.id} item={child} collapsed onNavigate={onNavigate} />
+          <NavLeaf key={child.id} item={child} collapsed hrefs={hrefs} onNavigate={onNavigate} />
         ))}
       </div>
     );
@@ -143,7 +158,7 @@ function NavGroup({
       <Collapse open={open}>
         <div className="mt-1 mr-4 grid gap-1 border-r border-border pr-2">
           {item.children.map((child) => (
-            <NavLeaf key={child.id} item={child} collapsed={false} onNavigate={onNavigate} />
+            <NavLeaf key={child.id} item={child} collapsed={false} hrefs={hrefs} onNavigate={onNavigate} />
           ))}
         </div>
       </Collapse>
@@ -169,6 +184,7 @@ export function Sidebar({
   onToggleCollapsed: () => void;
 }) {
   const reduce = useSafeReducedMotion();
+  const hrefs = collectHrefs(items);
   const desktopWidth = collapsed ? "var(--sidebar-collapsed)" : "var(--sidebar-width)";
   const account = items.find((item) => item.id === "account");
   const menu = items.filter((item) => item.id !== "account");
@@ -188,12 +204,12 @@ export function Sidebar({
       </div>
       <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2">
         {menu.map((item) => (
-          <NavGroup key={item.id} item={item} collapsed={collapsed} onNavigate={onCloseMobile} />
+          <NavGroup key={item.id} item={item} collapsed={collapsed} hrefs={hrefs} onNavigate={onCloseMobile} />
         ))}
       </nav>
       {account ? (
         <div className="shrink-0 border-t border-border px-2 py-2">
-          <NavGroup item={account} collapsed={collapsed} onNavigate={onCloseMobile} />
+          <NavGroup item={account} collapsed={collapsed} hrefs={hrefs} onNavigate={onCloseMobile} />
         </div>
       ) : null}
     </div>

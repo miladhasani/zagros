@@ -1,7 +1,8 @@
 import { PageHeader } from "@/components/molecules";
 import { ChargesBoard } from "@/components/organisms/ChargesBoard";
 import { ensureChargeCatalog } from "@/lib/billing";
-import { periodLabel } from "@/lib/jalali";
+import { readLateFine } from "@/lib/late-fine";
+import { currentJalali, periodLabel } from "@/lib/jalali";
 import { prisma } from "@/lib/prisma";
 import { getBuilding, requireAdmin } from "@/lib/session";
 
@@ -11,7 +12,8 @@ export default async function ChargeItemsPage() {
   const building = await getBuilding();
   const currency = building?.currency ?? "تومان";
 
-  const [items, units, amenities, draftPeriod] = await Promise.all([
+  const now = currentJalali();
+  const [items, units, amenities, draftPeriod, currentPeriods] = await Promise.all([
     prisma.chargeItem.findMany({
       include: { expenses: { orderBy: { sortOrder: "asc" } } },
       orderBy: { sortOrder: "asc" },
@@ -25,19 +27,33 @@ export default async function ChargeItemsPage() {
       where: { fund: "OPERATING", status: "DRAFT" },
       orderBy: [{ jalaliYear: "desc" }, { jalaliMonth: "desc" }],
     }),
+    prisma.billingPeriod.findMany({
+      where: { jalaliYear: now.year, jalaliMonth: now.month },
+    }),
   ]);
 
   const general = items.find((item) => item.kind === "GENERAL");
   const reserve = items.find((item) => item.kind === "RESERVE");
-  const occasionals = items.filter((item) => item.kind === "OCCASIONAL" && item.isActive);
   const fines = items.filter((item) => item.kind === "FINE" && item.isActive);
-  const levies = draftPeriod
-    ? await prisma.occasionalLevy.findMany({
-        where: { periodId: draftPeriod.id },
-        include: { catalogItem: true },
-        orderBy: { occurredAt: "desc" },
-      })
-    : [];
+  const [fineLevies, oneTimeLevies] = await Promise.all([
+    draftPeriod
+      ? prisma.occasionalLevy.findMany({
+          where: { periodId: draftPeriod.id, catalogItem: { kind: "FINE" } },
+          include: { catalogItem: true },
+          orderBy: { occurredAt: "desc" },
+        })
+      : Promise.resolve([]),
+    currentPeriods.length
+      ? prisma.occasionalLevy.findMany({
+          where: {
+            periodId: { in: currentPeriods.map((period) => period.id) },
+            catalogItem: { kind: "OCCASIONAL" },
+          },
+          include: { catalogItem: true },
+          orderBy: { occurredAt: "desc" },
+        })
+      : Promise.resolve([]),
+  ]);
 
   return (
     <>
@@ -56,11 +72,16 @@ export default async function ChargeItemsPage() {
           })) ?? []
         }
         reserveAmount={reserve ? String(reserve.amount) : "0"}
-        occasionals={occasionals.map((item) => ({
-          id: item.id,
-          name: item.name,
-          amount: String(item.amount),
+        oneTimeExpenses={oneTimeLevies.map((row) => ({
+          id: row.id,
+          unitId: row.unitId,
+          amount: String(row.amount),
+          note: row.note,
+          name: row.catalogItem.name,
+          fund: row.catalogItem.fund === "RESERVE" ? "RESERVE" : "OPERATING",
         }))}
+        currentMonthLabel={periodLabel(now.year, now.month)}
+        lateFine={readLateFine(building?.settings)}
         fines={fines.map((item) => ({
           id: item.id,
           name: item.name,
@@ -73,13 +94,13 @@ export default async function ChargeItemsPage() {
           monthlyFee: String(row.monthlyFee),
           unitId: row.unitId,
         }))}
-        levies={levies.map((row) => ({
+        levies={fineLevies.map((row) => ({
           id: row.id,
           unitId: row.unitId,
           amount: String(row.amount),
           note: row.note,
           catalogName: row.catalogItem.name,
-          kind: row.catalogItem.kind === "FINE" ? "FINE" : "OCCASIONAL",
+          kind: "FINE" as const,
         }))}
         draftPeriodLabel={
           draftPeriod ? periodLabel(draftPeriod.jalaliYear, draftPeriod.jalaliMonth) : null

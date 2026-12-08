@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/molecules";
 import { PrintStamp, UnitReportBar } from "@/components/organisms/UnitReport";
+import { canSeeReserve } from "@/lib/access";
 import { isCurrentRole } from "@/lib/occupancy";
 import { userWithAccess } from "@/lib/session";
 import { faDigits, faDate, faMoney, moneyNumber } from "@/lib/format";
@@ -242,7 +243,7 @@ export default async function UnitReportPage({
     if (hasRange) tooLong = true;
     else range = { start: pointFromIndex(monthIndex(range.end) - MAX_MONTHS), end: range.end };
   }
-  const showReserve = access.isStaff || access.ownerUnitIds.includes(selected.id);
+  const showReserve = canSeeReserve(access);
 
   const owners = (unit?.occupants ?? [])
     .filter((row) => row.role === "OWNER" && isCurrentRole(row))
