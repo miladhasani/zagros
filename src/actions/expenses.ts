@@ -48,7 +48,7 @@ export async function loadExpenseLog(input: {
   }
   const range = monthIndex(from.year, from.month) <= monthIndex(to.year, to.month) ? { from, to } : { from: to, to: from };
 
-  const [expenses, payments, levies] = await Promise.all([
+  const [expenses, payments, levies, loan] = await Promise.all([
     prisma.buildingExpense.findMany({
       where: { fund },
       include: { category: true },
@@ -66,6 +66,7 @@ export async function loadExpenseLog(input: {
           },
         })
       : Promise.resolve([]),
+    netLoan(fund, range.from, range.to),
   ]);
 
   const rows = expenses
@@ -93,6 +94,7 @@ export async function loadExpenseLog(input: {
     toMonth: range.to.month,
     deposited,
     cargo,
+    loan,
     expenses: rows.map((row) => ({
       id: row.id,
       categoryName: row.category.name,
@@ -128,7 +130,7 @@ export async function loadAnnualExpenseReport(input: {
   }
   const range = monthIndex(from.year, from.month) <= monthIndex(to.year, to.month) ? { from, to } : { from: to, to: from };
 
-  const [categories, expenses, payments, periods] = await Promise.all([
+  const [categories, expenses, payments, periods, loan] = await Promise.all([
     prisma.expenseCategory.findMany({ where: { fund } }),
     prisma.buildingExpense.findMany({
       where: { fund },
@@ -146,6 +148,7 @@ export async function loadAnnualExpenseReport(input: {
         charges: { select: { lines: { select: { label: true, amount: true } } } },
       },
     }),
+    netLoan(fund, range.from, range.to),
   ]);
 
   const totals = new Map<string, number>();
@@ -191,8 +194,27 @@ export async function loadAnnualExpenseReport(input: {
     deposited,
     fines,
     storage: fund === FundType.RESERVE ? storage : null,
+    loan,
     rows,
   };
+}
+
+async function netLoan(
+  fund: FundType,
+  from: { year: number; month: number },
+  to: { year: number; month: number },
+) {
+  const transfers = await prisma.fundTransfer.findMany({
+    where: { OR: [{ fromFund: fund }, { toFund: fund }] },
+    select: { fromFund: true, toFund: true, amount: true, jalaliYear: true, jalaliMonth: true },
+  });
+  return transfers.reduce((sum, row) => {
+    if (!inMonthRange(row.jalaliYear, row.jalaliMonth, from, to)) return sum;
+    const amount = Number(row.amount);
+    if (row.toFund === fund) return sum + amount;
+    if (row.fromFund === fund) return sum - amount;
+    return sum;
+  }, 0);
 }
 
 function readCategoryDescription(formData: FormData) {
@@ -440,4 +462,63 @@ export async function restoreExpenseCategoryAction(id: string) {
     after: { isActive: true },
   });
   revalidateExpensePaths();
+}
+
+export async function createFundTransferAction(_: unknown, formData: FormData) {
+  const actor = await requireAdmin();
+  const direction = String(formData.get("direction") ?? "");
+  const fromFund = direction === "to-reserve" ? FundType.OPERATING : direction === "to-operating" ? FundType.RESERVE : null;
+  if (!fromFund) return { error: "جهت وام را انتخاب کنید" };
+  const toFund = fromFund === FundType.OPERATING ? FundType.RESERVE : FundType.OPERATING;
+  const amount = parseMoneyInput(String(formData.get("amount") ?? "0"));
+  const paidAt = parseJalaliDate(String(formData.get("paidAt") ?? ""));
+  const note = String(formData.get("note") ?? "").trim();
+  const transactionNumber = String(formData.get("transactionNumber") ?? "").trim() || null;
+  if (!amount || amount <= 0) return { error: "مبلغ معتبر نیست" };
+  if (!paidAt) return { error: "تاریخ را انتخاب کنید" };
+  if (note.length > 500) return { error: "توضیح حداکثر ۵۰۰ حرف است" };
+  const parts = jalaliParts(paidAt);
+  const item = await prisma.fundTransfer.create({
+    data: {
+      fromFund,
+      toFund,
+      amount,
+      paidAt,
+      note,
+      transactionNumber,
+      jalaliYear: parts.jalaliYear,
+      jalaliMonth: parts.jalaliMonth,
+      recordedById: actor.id,
+    },
+  });
+  await writeAudit({
+    actorId: actor.id,
+    action: "create",
+    entity: "FundTransfer",
+    entityId: item.id,
+    after: { fromFund, toFund, amount, note, ...parts },
+  });
+  revalidateExpensePaths();
+  return { ok: true as const };
+}
+
+export async function deleteFundTransferAction(id: string) {
+  const actor = await requireAdmin();
+  const current = await prisma.fundTransfer.findUnique({ where: { id } });
+  if (!current) return { error: "وام پیدا نشد" };
+  await prisma.fundTransfer.delete({ where: { id } });
+  await writeAudit({
+    actorId: actor.id,
+    action: "delete",
+    entity: "FundTransfer",
+    entityId: id,
+    before: {
+      fromFund: current.fromFund,
+      toFund: current.toFund,
+      amount: Number(current.amount),
+      paidAt: current.paidAt,
+    },
+  });
+  revalidateExpensePaths();
+  return { ok: true as const };
 }

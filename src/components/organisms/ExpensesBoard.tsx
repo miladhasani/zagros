@@ -13,6 +13,8 @@ import { ColumnChooser, useColumnVisibility } from "@/components/organisms/Colum
 import { GridPager, rowOnPage, useGridPage } from "@/components/organisms/GridPager";
 import { ColumnSearchRow, columnNodeText, filterByColumns, useColumnFilters } from "@/components/organisms/ColumnSearch";
 import { expenseBasePath } from "@/lib/expenses";
+import { loanSummaryLine } from "@/lib/fund-transfer";
+import { FundTransfers, type FundTransferRow } from "@/components/organisms/FundTransfers";
 import { cn } from "@/lib/cn";
 import { faDigits, faMoney, parseMoneyInput } from "@/lib/format";
 import { toLatinDigits } from "@/lib/phone";
@@ -40,6 +42,7 @@ export function ExpensesBoard({
   month,
   categories,
   expenses,
+  transfers,
   isStaff,
   printTitle,
   reportHint,
@@ -51,6 +54,7 @@ export function ExpensesBoard({
   month: number;
   categories: { id: string; name: string }[];
   expenses: ExpenseRow[];
+  transfers: FundTransferRow[];
   isStaff: boolean;
   printTitle: string;
   reportHint: string;
@@ -121,6 +125,7 @@ export function ExpensesBoard({
         onAdd={isStaff ? () => setAdding(true) : undefined}
         onEdit={isStaff ? (row) => setEditing(row) : undefined}
       />
+      {isStaff ? <FundTransfers fund={fund} currency={currency} transfers={transfers} /> : null}
       {isStaff ? (
         <Modal open={adding} title="ثبت هزینه جدید" onClose={() => setAdding(false)}>
           <ExpenseForm
@@ -181,6 +186,7 @@ export function ExpensesBoard({
           buildingName={buildingName}
           printTitle={printTitle}
           currency={currency}
+          fund={fund}
           log={log}
         />
       ) : null}
@@ -567,6 +573,7 @@ type ExpenseLog = {
   closing: number;
   deposited: number;
   cargo: number | null;
+  loan: number;
   expenses: {
     id: string;
     categoryName: string;
@@ -634,6 +641,7 @@ function ExpenseLogForm({
       closing,
       deposited: result.deposited,
       cargo: result.cargo,
+      loan: result.loan,
       expenses: result.expenses,
     });
   }
@@ -695,11 +703,13 @@ function ExpenseLogSheet({
   buildingName,
   printTitle,
   currency,
+  fund,
   log,
 }: {
   buildingName: string;
   printTitle: string;
   currency: string;
+  fund: FundType;
   log: ExpenseLog;
 }) {
   const total = log.expenses.reduce((sum, row) => sum + row.amount, 0);
@@ -709,6 +719,8 @@ function ExpenseLogSheet({
     { label: "جمع واریزی‌ها", amount: log.deposited },
   ];
   if (log.cargo != null) lines.push({ label: "دریافتی آسانسور باری", amount: log.cargo });
+  const loan = loanSummaryLine(fund, log.loan);
+  if (loan) lines.push(loan);
 
   return (
     <article className="expense-report expense-log-sheet">
@@ -782,6 +794,7 @@ type AnnualExpenseReport = {
   deposited: number;
   fines: number;
   storage: number | null;
+  loan: number;
   rows: { id: string; name: string; description: string; amount: number }[];
 };
 
@@ -846,6 +859,7 @@ function AnnualExpenseForm({
       deposited: result.deposited,
       fines: result.fines,
       storage: result.storage,
+      loan: result.loan,
       rows: result.rows,
     });
   }
@@ -916,6 +930,8 @@ function AnnualExpenseSheet({
     { label: "جریمه‌ها", amount: report.fines },
   ];
   if (report.storage != null) lines.push({ label: "اجاره انباری مشاع", amount: report.storage });
+  const loan = loanSummaryLine(fund, report.loan);
+  if (loan) lines.push(loan);
   lines.push(
     { label: "موجودی حساب قبل از بازه", amount: report.opening },
     { label: "موجودی حساب پایان بازه", amount: report.closing },

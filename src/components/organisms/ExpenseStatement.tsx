@@ -32,7 +32,7 @@ export async function ExpenseStatement({
   const month = Number(query.month) || now.month;
   const currency = building?.currency ?? "تومان";
 
-  const [categories, expenses] = await Promise.all([
+  const [categories, expenses, transfers] = await Promise.all([
     prisma.expenseCategory.findMany({
       where: { fund, isActive: true },
       orderBy: { sortOrder: "asc" },
@@ -43,6 +43,7 @@ export async function ExpenseStatement({
       include: { category: true },
       orderBy: { paidAt: "asc" },
     }),
+    prisma.fundTransfer.findMany({ orderBy: { paidAt: "desc" } }),
   ]);
 
   return (
@@ -66,6 +67,15 @@ export async function ExpenseStatement({
           paidAt: row.paidAt.toISOString(),
           transactionNumber: row.transactionNumber,
           filePath: row.filePath,
+        }))}
+        transfers={transfers.map((row) => ({
+          id: row.id,
+          fromFund: row.fromFund,
+          toFund: row.toFund,
+          amount: String(row.amount),
+          paidAt: row.paidAt.toISOString(),
+          note: row.note,
+          transactionNumber: row.transactionNumber,
         }))}
         isStaff={access.isStaff}
         printTitle={printTitle}

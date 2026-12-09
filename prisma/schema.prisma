@@ -165,6 +165,7 @@ model User {
   auditLogs       AuditLog[]
   documents         Document[]
   expenses          BuildingExpense[]
+  fundTransfers     FundTransfer[]
   pendingChanges    PendingChange[]
   feedbackAuthored  ResidentFeedback[] @relation("FeedbackAuthor")
   feedbackReviewed  ResidentFeedback[] @relation("FeedbackReviewer")
@@ -387,6 +388,23 @@ model BuildingExpense {
   recordedBy        User            @relation(fields: [recordedById], references: [id])
 
   @@index([fund, jalaliYear, jalaliMonth])
+}
+
+model FundTransfer {
+  id                String   @id @default(cuid())
+  fromFund          FundType
+  toFund            FundType
+  amount            Decimal  @db.Decimal(14, 2)
+  paidAt            DateTime
+  jalaliYear        Int
+  jalaliMonth       Int
+  note              String   @default("")
+  transactionNumber String?
+  recordedById      String
+  createdAt         DateTime @default(now())
+  recordedBy        User     @relation(fields: [recordedById], references: [id])
+
+  @@index([jalaliYear, jalaliMonth])
 }
 
 model Personnel {
